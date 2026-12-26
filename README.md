@@ -7,11 +7,11 @@
 A native Android video & music client (`com.pureplay.app`) built with Kotlin, Jetpack Compose, and Media3 — paired with a Next.js download & signed-update web portal.
 
 [![Live Website](https://img.shields.io/badge/Live%20Site-pureplay--navy.vercel.app-12efac?style=for-the-badge&logo=vercel&logoColor=white)](https://pureplay-navy.vercel.app)
-[![Download APK](https://img.shields.io/badge/Download%20APK-v1.0.0%20Universal-0ea5e9?style=for-the-badge&logo=android&logoColor=white)](https://pureplay-navy.vercel.app/dist/PurePlay-v1.0.0-universal.apk)
-[![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026%2B)-3ddc84?style=for-the-badge&logo=android&logoColor=black)](#download)
-[![Next.js](https://img.shields.io/badge/Web%20Portal-Next.js%2016-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)](https://pureplay-navy.vercel.app)
+[![Download APK](https://img.shields.io/badge/Download%20APK-v1.0.0%20Universal-0ea5e9?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Md-Aminul-Islam-Asif/pureplay/releases/download/v1.0.0/PurePlay-v1.0.0-universal.apk)
+[![GitHub Release](https://img.shields.io/github/v/release/Md-Aminul-Islam-Asif/pureplay?style=for-the-badge&color=12efac)](https://github.com/Md-Aminul-Islam-Asif/pureplay/releases/latest)
+[![Build & Verify](https://img.shields.io/github/actions/workflow/status/Md-Aminul-Islam-Asif/pureplay/release.yml?branch=main&style=for-the-badge&label=CI)](https://github.com/Md-Aminul-Islam-Asif/pureplay/actions/workflows/release.yml)
 
-[Live Website](https://pureplay-navy.vercel.app) · [Download Universal APK](https://pureplay-navy.vercel.app/dist/PurePlay-v1.0.0-universal.apk) · [Download ARM64 APK](https://pureplay-navy.vercel.app/dist/PurePlay-v1.0.0-arm64-v8a.apk) · [Update Feed (`/version.json`)](https://pureplay-navy.vercel.app/version.json) · [Release Setup](SETUP.md)
+[Live Website](https://pureplay-navy.vercel.app) · [GitHub Releases](https://github.com/Md-Aminul-Islam-Asif/pureplay/releases/tag/v1.0.0) · [Download Universal APK](https://github.com/Md-Aminul-Islam-Asif/pureplay/releases/download/v1.0.0/PurePlay-v1.0.0-universal.apk) · [Download ARM64 APK](https://github.com/Md-Aminul-Islam-Asif/pureplay/releases/download/v1.0.0/PurePlay-v1.0.0-arm64-v8a.apk) · [Update Feed (`version.json`)](https://github.com/Md-Aminul-Islam-Asif/pureplay/releases/latest/download/version.json) · [Release Setup](SETUP.md)
 
 <br />
 
@@ -62,19 +62,19 @@ A native Android video & music client (`com.pureplay.app`) built with Kotlin, Je
 
 ## Download
 
-| Target | Version | Size | Link | SHA-256 |
-| --- | --- | --- | --- | --- |
-| **Live Web Portal** | `v1.0.0` | — | [pureplay-navy.vercel.app](https://pureplay-navy.vercel.app) | — |
-| **Universal APK** *(Android 8.0+)* | `v1.0.0` | `12.0 MB` | [Download Universal APK](https://pureplay-navy.vercel.app/dist/PurePlay-v1.0.0-universal.apk) | `3371b13fc0eb7caa4be83060c6a13a730b3ad40573f1f6f6ef055d4f64f6ba41` |
-| **ARM64-v8a APK** *(64-bit ARM)* | `v1.0.0` | `11.9 MB` | [Download ARM64 APK](https://pureplay-navy.vercel.app/dist/PurePlay-v1.0.0-arm64-v8a.apk) | `19ca8b6f3227922bd6294b2f93fa34dc76f90b8e921e345e4116ada4e14cb71b` |
-| **Update Manifest** | `v1.0.0` | JSON | [pureplay-navy.vercel.app/version.json](https://pureplay-navy.vercel.app/version.json) | Verified in-app |
+| Target | Version | Size | Primary (GitHub Releases) | Mirror (Vercel) | SHA-256 |
+| --- | --- | --- | --- | --- | --- |
+| **Universal APK** *(Android 8.0+)* | `v1.0.0` | `12.0 MB` | [Download Universal APK](https://github.com/Md-Aminul-Islam-Asif/pureplay/releases/download/v1.0.0/PurePlay-v1.0.0-universal.apk) | [Vercel Mirror](https://pureplay-navy.vercel.app/dist/PurePlay-v1.0.0-universal.apk) | `3371b13fc0eb7caa4be83060c6a13a730b3ad40573f1f6f6ef055d4f64f6ba41` |
+| **ARM64-v8a APK** *(64-bit ARM)* | `v1.0.0` | `11.9 MB` | [Download ARM64 APK](https://github.com/Md-Aminul-Islam-Asif/pureplay/releases/download/v1.0.0/PurePlay-v1.0.0-arm64-v8a.apk) | [Vercel Mirror](https://pureplay-navy.vercel.app/dist/PurePlay-v1.0.0-arm64-v8a.apk) | `19ca8b6f3227922bd6294b2f93fa34dc76f90b8e921e345e4116ada4e14cb71b` |
+| **Update Manifest** | `v1.0.0` | JSON | [GitHub `version.json`](https://github.com/Md-Aminul-Islam-Asif/pureplay/releases/latest/download/version.json) | [Vercel `/version.json`](https://pureplay-navy.vercel.app/version.json) | Verified in-app |
+| **Live Web Portal** | `v1.0.0` | — | [GitHub Releases Page](https://github.com/Md-Aminul-Islam-Asif/pureplay/releases/tag/v1.0.0) | [pureplay-navy.vercel.app](https://pureplay-navy.vercel.app) | — |
 
 ### Quick Install on Android
 
-1. Download the **Universal APK** (or **ARM64 APK** for 64-bit devices) on your phone, or scan the QR code at [pureplay-navy.vercel.app](https://pureplay-navy.vercel.app).
+1. Download the **Universal APK** (or **ARM64 APK** for 64-bit devices) directly from [GitHub Releases](https://github.com/Md-Aminul-Islam-Asif/pureplay/releases/tag/v1.0.0), or scan the QR code at [pureplay-navy.vercel.app](https://pureplay-navy.vercel.app).
 2. Open the APK file and enable **"Allow from this source"** for your browser or file manager if Android prompts. You can disable this permission afterward.
 3. Launch as a guest or configure Google sign-in, tap the **PurePlay** wordmark to switch modes, and choose **You → Add media** or **Library → Add media** to import local audio/video files and timestamped `.lrc` lyrics.
-4. For future in-app updates, open **Settings** and enter `https://pureplay-navy.vercel.app/version.json`, then tap **Save & check for updates**.
+4. For future in-app updates, open **Settings** and enter `https://github.com/Md-Aminul-Islam-Asif/pureplay/releases/latest/download/version.json` (or `https://pureplay-navy.vercel.app/version.json`), then tap **Save & check for updates**.
 
 ---
 
