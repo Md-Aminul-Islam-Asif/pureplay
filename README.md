@@ -1,0 +1,142 @@
+<div align="center">
+
+# PurePlay
+
+**Your videos. Your music.**
+
+A native Android video & music client (`com.pureplay.app`) built with Kotlin, Jetpack Compose, and Media3 — paired with a Next.js download & signed-update web portal.
+
+[![Live Website](https://img.shields.io/badge/Live%20Site-pureplay--navy.vercel.app-12efac?style=for-the-badge&logo=vercel&logoColor=white)](https://pureplay-navy.vercel.app)
+[![Download APK](https://img.shields.io/badge/Download%20APK-v1.0.0%20Universal-0ea5e9?style=for-the-badge&logo=android&logoColor=white)](https://pureplay-navy.vercel.app/dist/PurePlay-v1.0.0-universal.apk)
+[![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026%2B)-3ddc84?style=for-the-badge&logo=android&logoColor=black)](#download)
+[![Next.js](https://img.shields.io/badge/Web%20Portal-Next.js%2016-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)](https://pureplay-navy.vercel.app)
+
+[Live Website](https://pureplay-navy.vercel.app) · [Download Universal APK](https://pureplay-navy.vercel.app/dist/PurePlay-v1.0.0-universal.apk) · [Download ARM64 APK](https://pureplay-navy.vercel.app/dist/PurePlay-v1.0.0-arm64-v8a.apk) · [Update Feed (`/version.json`)](https://pureplay-navy.vercel.app/version.json) · [Release Setup](SETUP.md)
+
+<br />
+
+<img src="docs/screenshots/hero-video.png" alt="PurePlay Hero — Video & Music Android App Preview" width="100%" />
+
+</div>
+
+---
+
+## App Overview
+
+**PurePlay** combines YouTube browsing, Shorts, and your personal on-device music & video library into a single private Android app — with **no ads or analytics SDK added by PurePlay**.
+
+- **One-Tap Mode Switching** — Tap the PurePlay wordmark to move seamlessly between **Video**, **Music**, and **Shorts**.
+- **Personal Media & Offline Playback** — Powered by AndroidX Media3 (ExoPlayer) with support for progressive, DASH, and HLS streams, background audio, lock-screen controls, queue management, picture-in-picture, artwork-driven dynamic colors, and synced `.lrc` lyrics.
+- **Guest-First, Optional Google Sync** — Browse public feeds and open pasted YouTube/Shorts/Music links immediately without signing in, or connect an optional read-only Google grant (`youtube.readonly`) for subscriptions, likes, and playlists.
+- **Verified In-App Updates** — Checks a signed HTTPS `/version.json` manifest and verifies package ID, newer version code, SHA-256 checksum, and APK signing certificate before handing updates to Android.
+- **High-Refresh Display Support** — Requests the fastest display mode at the current resolution on resume (subject to Android refresh scheduling).
+- **Companion Next.js Site** — Interactive device previews, scannable QR code downloads, release changelog archive, SHA-256 verification, and a live `/version.json` endpoint deployed on Vercel.
+
+---
+
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/preview-music.png" alt="PurePlay Music Mode Preview" width="100%" />
+      <br />
+      <sub><strong>Music Mode</strong> — Local audio library, artwork colors, queue, and synced LRC lyrics</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/preview-shorts.png" alt="PurePlay Shorts Mode Preview" width="100%" />
+      <br />
+      <sub><strong>Shorts Mode</strong> — Vertical short-form feed alongside Video & Music modes</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2">
+      <img src="docs/screenshots/install-releases.png" alt="PurePlay Install Guide and Release Archive" width="100%" />
+      <br />
+      <sub><strong>Live Download Portal</strong> — 3-step install guide, Universal & ARM64 APKs, and one-click SHA-256 verification</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Download
+
+| Target | Version | Size | Link | SHA-256 |
+| --- | --- | --- | --- | --- |
+| **Live Web Portal** | `v1.0.0` | — | [pureplay-navy.vercel.app](https://pureplay-navy.vercel.app) | — |
+| **Universal APK** *(Android 8.0+)* | `v1.0.0` | `12.0 MB` | [Download Universal APK](https://pureplay-navy.vercel.app/dist/PurePlay-v1.0.0-universal.apk) | `3371b13fc0eb7caa4be83060c6a13a730b3ad40573f1f6f6ef055d4f64f6ba41` |
+| **ARM64-v8a APK** *(64-bit ARM)* | `v1.0.0` | `11.9 MB` | [Download ARM64 APK](https://pureplay-navy.vercel.app/dist/PurePlay-v1.0.0-arm64-v8a.apk) | `19ca8b6f3227922bd6294b2f93fa34dc76f90b8e921e345e4116ada4e14cb71b` |
+| **Update Manifest** | `v1.0.0` | JSON | [pureplay-navy.vercel.app/version.json](https://pureplay-navy.vercel.app/version.json) | Verified in-app |
+
+### Quick Install on Android
+
+1. Download the **Universal APK** (or **ARM64 APK** for 64-bit devices) on your phone, or scan the QR code at [pureplay-navy.vercel.app](https://pureplay-navy.vercel.app).
+2. Open the APK file and enable **"Allow from this source"** for your browser or file manager if Android prompts. You can disable this permission afterward.
+3. Launch as a guest or configure Google sign-in, tap the **PurePlay** wordmark to switch modes, and choose **You → Add media** or **Library → Add media** to import local audio/video files and timestamped `.lrc` lyrics.
+4. For future in-app updates, open **Settings** and enter `https://pureplay-navy.vercel.app/version.json`, then tap **Save & check for updates**.
+
+---
+
+## Playback & Account Boundaries
+
+| Capability | YouTube | Personal Media |
+| --- | --- | --- |
+| **Video** | Visible [YouTube embedded player](https://developers.google.com/youtube/iframe_api_reference) with its own ads and controls | Media3 progressive, DASH, and HLS playback (subject to source, bandwidth, codec, and device) |
+| **Background & Offline** | No separate stream extraction, offline copies, or background audio | Lock screen, notification, queue, and picture-in-picture for supported personal videos; progressive HTTPS files can be downloaded |
+| **Quality** | Managed by YouTube | Video height limit up to 2160p, Opus preference, max 60 fps; supply labeled direct file URLs per line for offline qualities |
+| **Discovery** | Guest channel feeds or YouTube Data API v3; Shorts uses feed URLs or short-video search | On-device files, albums, artists, and saved copies |
+| **Account** | Optional [Google authorization](https://developer.android.com/identity/authorization) with `youtube.readonly` (subscriptions, liked videos, playlists, top-level comments) | History and bookmarks are stored per installation; guest sign-out clears local history and YouTube bookmarks |
+| **Music** | YouTube music-category videos and searches (no private YT Music library sync or remote lyric scraping) | Imported audio metadata, artwork colors, shuffle, repeat, synced `.lrc` lyrics, and related artist/album tracks |
+
+PurePlay performs **no** InnerTube or NewPipe session extraction, WebView sign-in, cookie capture, or TV login, and follows [YouTube player and API developer policies](https://developers.google.com/youtube/terms/developer-policies). Google Play services retains the account grant; PurePlay keeps only the short-lived bearer token in memory and sends it exclusively to the Google API.
+
+---
+
+## Architecture & Project Layout
+
+| Path | Responsibility |
+| --- | --- |
+| [`app`](app) | Jetpack Compose UI, navigation, preferences, local media library, SAF file grants, download coordination, themes, and splash |
+| [`core/engine`](core/engine) | Catalog contracts, public feeds, YouTube Data API v3 client, chapter parsing, optional SponsorBlock & Return YouTube Dislike |
+| [`core/auth`](core/auth) | Google Play services authorization and consent result handling |
+| [`core/player`](core/player) | Media3 ExoPlayer, `MediaSessionService`, gesture controls, visible YouTube embed, and `.lrc` lyrics parser |
+| [`core/updater`](core/updater) | HTTPS update manifest fetching, APK download, SHA-256 & signing certificate verification, and installer handoff |
+| [`web`](web) | Next.js 16 App Router, Tailwind CSS v4, interactive phone mockups, QR code modal, release archive, and `/version.json` API |
+| [`scripts`](scripts) | Semantic version-code mapping, local Windows PKCS12 signing helper, APK packaging, checksums, and site verification |
+
+---
+
+## Build & Test Locally
+
+**Prerequisites:** JDK 21, Android SDK 36, Build Tools 35.0.0, Node.js 24, and PowerShell 7 on Windows (or Bash on Linux/macOS). Set `ANDROID_HOME` or create an ignored `local.properties` with `sdk.dir` using forward slashes.
+
+```powershell
+# Android debug tests & build
+.\gradlew.bat testDebugUnitTest :app:assembleDebug
+
+# Local signed release build (creates & reuses .signing/family.p12)
+pwsh -NoProfile -File .\scripts\release.ps1 -Tag v1.0.0
+
+# Companion Next.js site
+Set-Location web
+npm.cmd ci
+npm.cmd test
+npm.cmd run build
+npm.cmd run start -- -H 127.0.0.1 -p 3310
+```
+
+On Linux/macOS, use `bash gradlew` for Gradle and `npm` for web commands. Supply `SIGNING_FILE`, `SIGNING_PASSWORD`, `SIGNING_ALIAS`, matching `PUREPLAY_VERSION` and `PUREPLAY_CODE`, verify APKs with Android SDK `apksigner`, and package with `GITHUB_REF_NAME=v1.0.0 node scripts/package.mjs`.
+
+See [SETUP.md](SETUP.md) for signing key backup, Google Cloud OAuth / Data API setup, automated GitHub Actions releases, and the physical device verification checklist.
+
+---
+
+## Privacy & Network Use
+
+- **No PurePlay backend or analytics SDK.** Google, YouTube, thumbnail hosts, and your configured update host receive ordinary HTTP requests required for browsing, playback, and update checks.
+- **SponsorBlock & Return YouTube Dislike are off by default.** When enabled, they receive only the active video ID without Google authorization.
+- **Private on-device storage.** Preferences, imported file grants, local history, and bookmarks live in app-private storage with Android cloud backup disabled. Use *Pause local history* or *Clear history* anytime.
+- **Generated binaries and signing material are excluded from source control.**
+
+Original preview artwork and generation prompt are documented in [artwork.md](artwork.md). See [RELEASE.md](RELEASE.md) for current release notes.

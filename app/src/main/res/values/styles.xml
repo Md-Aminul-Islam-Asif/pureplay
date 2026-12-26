@@ -1,0 +1,13 @@
+<resources>
+    <color name="night">#090D0D</color>
+    <style name="Launch" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/night</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/mark</item>
+        <item name="postSplashScreenTheme">@style/Pure</item>
+    </style>
+    <style name="Pure" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/night</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+</resources>

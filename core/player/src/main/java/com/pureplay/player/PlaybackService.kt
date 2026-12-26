@@ -1,0 +1,56 @@
+package com.pureplay.player
+
+import android.app.PendingIntent
+import android.content.ComponentName
+import android.content.Context
+import androidx.media3.common.*
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.*
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+class PlaybackService : MediaSessionService() {
+    private var session: MediaSession? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val player = ExoPlayer.Builder(this)
+            .setAudioAttributes(AudioAttributes.DEFAULT, true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setPreferredAudioMimeTypes(MimeTypes.AUDIO_OPUS, MimeTypes.AUDIO_AAC)
+            .setMaxVideoSize(3840,2160).setMaxVideoFrameRate(60).build()
+        val intent = packageManager.getLaunchIntentForPackage(packageName)!!
+        val launch = PendingIntent.getActivity(this,0,intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        session = MediaSession.Builder(this,player).setSessionActivity(launch).build()
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
+    override fun onDestroy() {
+        session?.run { player.release(); release() }
+        session = null
+        super.onDestroy()
+    }
+}
+
+suspend fun connectPlayer(context: Context): MediaController =
+    suspendCancellableCoroutine { continuation ->
+        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+        val pending = MediaController.Builder(context,token).buildAsync()
+        continuation.invokeOnCancellation { MediaController.releaseFuture(pending) }
+        pending.addListener({
+            if (continuation.isActive) {
+                try { continuation.resume(pending.get()) }
+                catch (e: Exception) { continuation.resumeWithException(e) }
+            }
+        }, androidx.core.content.ContextCompat.getMainExecutor(context))
+    }
+
+fun Player.limitHeight(height: Int) {
+    trackSelectionParameters = trackSelectionParameters.buildUpon()
+        .setMaxVideoSize(Int.MAX_VALUE, if (height == 0) 2160 else height).build()
+}
