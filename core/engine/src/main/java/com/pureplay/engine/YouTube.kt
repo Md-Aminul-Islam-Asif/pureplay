@@ -60,12 +60,13 @@ class YouTube(private val key: String, private val bearer: String?, private val 
                 runCatching { clock(Duration.parse(it).seconds) }.getOrNull()
             }.orEmpty()
         return Entry(id, Html.fromHtml(s.getString("title"), 0).toString(),
-            s.optString("videoOwnerChannelTitle", s.optString("channelTitle")), image, duration, s.optString("description"), type)
+            s.optString("videoOwnerChannelTitle", s.optString("channelTitle")), image, duration, s.optString("description"), type,
+            embeddable = row.optJSONObject("status")?.optBoolean("embeddable",true) ?: true)
     }
 
     private fun videos(ids: List<String>, kind: String): List<Entry> {
         if (ids.isEmpty()) return emptyList()
-        val byId = items("videos", "id" to ids.joinToString(","), "part" to "snippet,contentDetails")
+        val byId = items("videos", "id" to ids.joinToString(","), "part" to "snippet,contentDetails,status")
             .associate { it.getString("id") to entry(it, kind) }
         return ids.mapNotNull { byId[it] }
     }
@@ -87,42 +88,48 @@ class YouTube(private val key: String, private val bearer: String?, private val 
 
     private suspend fun load(selection: Selection): List<Entry> = withContext(Dispatchers.IO) {
         val (section, music, category, query, parent) = selection
-        youtubeId(query)?.let { id ->
+        linkId(query)?.let { id ->
             val short = query.contains("/shorts/")
-            return@withContext if (configured) videos(listOf(id), if (short) "short" else "video")
-            else listOf(Entry.video(id, short = short))
+            val result = if (!configured) emptyList() else try {
+                videos(listOf(id), if (short) "short" else "video")
+            } catch (_: IOException) { emptyList() }
+            return@withContext result.ifEmpty { listOf(Entry.video(id, short = short)) }
         }
         when {
             parent?.kind == "playlist" -> videos(items("playlistItems", "playlistId" to parent.id)
                 .map { entry(it).id }, "video")
             section == "Subscriptions" -> items("subscriptions", "mine" to "true", "order" to "alphabetical").map { entry(it,"channel") }
             section == "Playlists" -> items("playlists", "mine" to "true").map { entry(it,"playlist") }
-            section == "Likes" -> items("videos", "myRating" to "like", "part" to "snippet,contentDetails").map { entry(it) }
-            !configured -> feeds(music, section == "Shorts", category).filter {
-                query.isBlank() || it.title.contains(query,true) || it.author.contains(query,true)
+            section == "Likes" -> items("videos", "myRating" to "like", "part" to "snippet,contentDetails,status").map { entry(it) }
+            !configured && query.isNotBlank() -> {
+                val address = youtubePage(query,music,selection.filter)
+                    .replaceFirst("https://m.youtube.com/", "https://www.youtube.com/")
+                val page = get(address,emptyMap())
+                GuestSearch.parse(page,selection.filter)
             }
+            !configured -> feeds(music, section == "Shorts", category)
             query.isNotBlank() || parent != null || section == "Shorts" || category !in categories -> {
-                val search = mutableMapOf("type" to "video", "videoEmbeddable" to "true")
-                if (music) search["videoCategoryId"] = "10"
+                val search = selection.searchParameters().toMutableMap()
                 if (parent != null) {
+                    search.remove("q")
                     search["channelId"] = parent.id
                     search["order"] = "date"
                 } else if (section == "Shorts") {
                     search["q"] = "#shorts"
                     search["videoDuration"] = "short"
-                } else search["q"] = query.ifBlank { category }
+                }
                 videos(items("search", *search.toList().toTypedArray()).map { entry(it).id },
-                    if (section == "Shorts") "short" else "video")
+                    if (section == "Shorts" || selection.filter == SearchFilter.SHORTS) "short" else "video")
             }
             else -> {
-                val options = mutableMapOf("chart" to "mostPopular", "part" to "snippet,contentDetails",
+                val options = mutableMapOf("chart" to "mostPopular", "part" to "snippet,contentDetails,status",
                     "regionCode" to (Locale.getDefault().country.takeIf { it.length == 2 } ?: "US"))
                 if (music) options["videoCategoryId"] = "10"
                 else categories[category]?.takeIf { it.isNotEmpty() }?.let { options["videoCategoryId"] = it }
                 val trending = items("videos", *options.toList().toTypedArray()).map { entry(it) }
                 if (connected && category == "All") {
                     val personal = runCatching {
-                        if (music) items("videos", "myRating" to "like", "part" to "snippet,contentDetails")
+                        if (music) items("videos", "myRating" to "like", "part" to "snippet,contentDetails,status")
                             .filter { it.getJSONObject("snippet").optString("categoryId") == "10" }.map { entry(it) }
                         else {
                             val channels = items("subscriptions", "mine" to "true", "order" to "relevance")
@@ -145,7 +152,7 @@ class YouTube(private val key: String, private val bearer: String?, private val 
         val sources = when {
             music -> channels.getValue("Music")
             category in channels -> channels.getValue(category)
-            else -> channels.values.map { it.first() }
+            else -> channels.values.flatten()
         }
         val batches = sources.map { id -> async {
             try { parseFeed(get("https://www.youtube.com/feeds/videos.xml", mapOf("channel_id" to id))) }

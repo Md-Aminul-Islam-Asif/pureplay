@@ -42,6 +42,27 @@ fun Settings(lib: Library, dismiss: () -> Unit, connect: () -> Unit, check: () -
                     if (lib.authWanted) TextButton({ lib.session(null) }) { Text("Use guest mode") }
                 }
             }
+            Heading("YouTube playback")
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Open in YouTube app",Modifier.weight(1f))
+                    Switch(lib.preferOfficial, {
+                        lib.filters = if (it) lib.filters + "official" else lib.filters - "official"
+                        lib.persist()
+                    })
+                }
+                Text("Use your signed-in YouTube app for Premium benefits. This switch doesn’t include a subscription.",
+                    style = MaterialTheme.typography.bodySmall)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Block ads in PurePlay",Modifier.weight(1f))
+                    Switch("allowGuestAds" !in lib.filters, {
+                        lib.filters = if (it) lib.filters - "allowGuestAds" else lib.filters + "allowGuestAds"
+                        lib.persist()
+                    })
+                }
+                Text("Filters known ad requests in videos, Shorts and guest browsing. The mobile site also hides sponsored cards and skips ads when a Skip button is available. Some video ads may still play. External apps are unaffected.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
             Heading("Appearance")
             Options(listOf("Dark","Black","Light"),lib.theme) { lib.theme = it; lib.persist() }
             Row(Modifier.padding(start = 16.dp,top = 8.dp),horizontalArrangement = Arrangement.spacedBy(14.dp)) {

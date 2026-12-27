@@ -9,7 +9,7 @@ import java.util.Locale
 
 /** A visible official embed. No JavaScript interface into Android, no account login here. */
 @SuppressLint("SetJavaScriptEnabled")
-class WebPlayer(context: Context, id: String) : WebView(context) {
+class WebPlayer(context: Context, id: String, filterAds: Boolean) : WebView(context) {
     init {
         require(id.matches(Regex("[a-zA-Z0-9_-]{11}")))
         setBackgroundColor(android.graphics.Color.BLACK)
@@ -21,7 +21,7 @@ class WebPlayer(context: Context, id: String) : WebView(context) {
             mediaPlaybackRequiresUserGesture = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
-        webViewClient = object : WebViewClient() {
+        webViewClient = object : FilteredWebClient(filterAds) {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (!request.isForMainFrame) return false
                 if (request.url.scheme == "https" && request.hasGesture()) {

@@ -12,18 +12,19 @@ data class Entry(
     val description: String = "",
     val kind: String = "video",
     val album: String = "",
-    val offline: String = ""
+    val offline: String = "",
+    val embeddable: Boolean = true
 ) {
     val youtube get() = kind == "video" || kind == "short"
     val playable get() = kind != "channel" && kind != "playlist"
     fun json() = JSONObject().put("id", id).put("title", title).put("author", author)
         .put("image", image).put("duration", duration).put("description", description)
-        .put("kind", kind).put("album", album).put("offline", offline)
+        .put("kind", kind).put("album", album).put("offline", offline).put("embeddable",embeddable)
 
     companion object {
         fun parse(j: JSONObject) = Entry(j.getString("id"), j.getString("title"), j.optString("author"),
             j.optString("image"), j.optString("duration"), j.optString("description"), j.optString("kind","video"),
-            j.optString("album"), j.optString("offline"))
+            j.optString("album"), j.optString("offline"), j.optBoolean("embeddable",true))
         fun video(id: String, title: String = "YouTube video", author: String = "YouTube", short: Boolean = false): Entry {
             require(Regex("[A-Za-z0-9_-]{11}").matches(id))
             return Entry(id, title, author, "https://i.ytimg.com/vi/$id/hqdefault.jpg", kind = if (short) "short" else "video")
@@ -32,7 +33,7 @@ data class Entry(
 }
 
 data class Selection(val section: String = "Home", val music: Boolean = false,
-    val category: String = "All", val query: String = "", val parent: Entry? = null)
+    val category: String = "All", val query: String = "", val parent: Entry? = null, val filter: SearchFilter = SearchFilter.ALL)
 data class Segment(val start: Double, val end: Double, val category: String)
 data class Comment(val author: String, val body: String)
 data class Chapter(val seconds: Int, val title: String)
@@ -48,11 +49,12 @@ fun youtubeId(text: String): String? {
     val raw = text.trim()
     if (Regex("[A-Za-z0-9_-]{11}").matches(raw)) return raw
     val url = runCatching { java.net.URI(raw) }.getOrNull() ?: return null
+    if (url.scheme?.lowercase() !in setOf("http","https") || url.userInfo != null) return null
     return when (url.host?.lowercase()?.removePrefix("www.")) {
         "youtu.be" -> url.path.removePrefix("/").substringBefore("/")
         "youtube.com", "music.youtube.com", "m.youtube.com" -> when {
             url.path == "/watch" -> url.query?.split("&")?.find { it.startsWith("v=") }?.substring(2)
-            url.path.startsWith("/shorts/") || url.path.startsWith("/embed/") -> url.path.split("/").getOrNull(2)
+            url.path.startsWith("/shorts/") || url.path.startsWith("/live/") || url.path.startsWith("/embed/") -> url.path.split("/").getOrNull(2)
             else -> null
         }
         else -> null

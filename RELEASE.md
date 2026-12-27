@@ -1,4 +1,3 @@
-• Browse videos and switch to Music with one tap.
-• Import your own media for background playback and offline listening.
-• Choose a theme, accent color and optional community features.
-• Check for signed updates in Settings.
+• Filter known ad requests in the video player, Shorts and the guest browser.
+• Hide promoted listings and use visible Skip buttons on the YouTube mobile site.
+• Manage filtering in Settings → YouTube playback. Some in-stream ads may still appear.

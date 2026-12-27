@@ -47,6 +47,8 @@ class Library(private val app: Application) : AndroidViewModel(app) {
     var expanded by mutableStateOf(false)
     var fullscreen by mutableStateOf(false)
     var message by mutableStateOf<String?>(null)
+    var browserUrl by mutableStateOf<String?>(null)
+    val preferOfficial get() = "official" in filters
     var player by mutableStateOf<MediaController?>(null)
     var playing by mutableStateOf(false)
     var authWanted get() = prefs.getBoolean("connected",false)
@@ -113,8 +115,19 @@ class Library(private val app: Application) : AndroidViewModel(app) {
             history = save("history",(listOf(item) + history).distinctBy { it.id }.take(80))
     }
 
+    fun browseYouTube(url: String) {
+        player?.pause()
+        if (preferOfficial && app.officialYouTube(url)) return
+        browserUrl = url
+    }
+
     fun open(item: Entry, all: List<Entry>, expand: Boolean = true) {
         if (!item.playable) return
+        if (item.youtube && (preferOfficial || !item.embeddable)) {
+            record(item)
+            browseYouTube(videoUrl(item))
+            return
+        }
         val p = player
         if (!item.youtube && p == null) { message = "Player is still connecting. Try again."; return }
         queue = (all + item).filter { it.playable && it.youtube == item.youtube }.distinctBy { it.id }

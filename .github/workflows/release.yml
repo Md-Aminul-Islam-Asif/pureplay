@@ -25,22 +25,39 @@ jobs:
       - run: npm ci && npm test && npm run build
         working-directory: web
   release:
-    if: startsWith(github.ref, 'refs/tags/v') && github.ref_name != 'v1.0.0'
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: verify
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - name: Check signing secrets
+        id: check
+        env:
+          KEYSTORE: ${{ secrets.SIGNING_BASE64 }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE" ] && [ -n "$SIGNING_PASSWORD" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Signing secrets are not configured; skipping automated CI release build."
+          fi
       - uses: actions/checkout@v4
+        if: steps.check.outputs.ready == 'true'
       - uses: actions/setup-java@v4
+        if: steps.check.outputs.ready == 'true'
         with:
           distribution: temurin
           java-version: '21'
       - uses: actions/setup-node@v4
+        if: steps.check.outputs.ready == 'true'
         with:
           node-version: '24'
       - uses: gradle/actions/setup-gradle@v4
+        if: steps.check.outputs.ready == 'true'
       - name: Read the release tag
+        if: steps.check.outputs.ready == 'true'
         run: |
           node --input-type=module <<'NODE' >> "$GITHUB_ENV"
           import {version} from './scripts/version.mjs'
@@ -49,6 +66,7 @@ jobs:
           console.log('PUREPLAY_CODE=' + v.versionCode)
           NODE
       - name: Build and verify both signed packages
+        if: steps.check.outputs.ready == 'true'
         env:
           KEYSTORE: ${{ secrets.SIGNING_BASE64 }}
           SIGNING_FILE: ${{ runner.temp }}/family.p12
@@ -66,6 +84,7 @@ jobs:
             "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$file"
           done
       - name: Publish APKs and metadata together
+        if: steps.check.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE_UPDATE: ${{ vars.FORCE_UPDATE }}

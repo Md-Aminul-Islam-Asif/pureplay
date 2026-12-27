@@ -62,11 +62,12 @@ fun MiniPlayer(lib: Library) {
 @Composable
 fun Embed(lib: Library,item: Entry, seek: Pair<Int,Int>? = null) {
     val context = LocalContext.current
-    val web = remember(item.id) { WebPlayer(context,item.id) }
+    val filterAds = "allowGuestAds" !in lib.filters
+    val web = remember(item.id,filterAds) { WebPlayer(context,item.id,filterAds) }
     DisposableEffect(web) { onDispose { web.stopLoading(); web.destroy() } }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { web.pauseVideo() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { web.onResume() }
-    AndroidView({ web },Modifier.fillMaxSize())
+    key(web) { AndroidView({ web },Modifier.fillMaxSize()) }
     LaunchedEffect(web,lib.filters) {
         if (lib.filters.any { it in listOf("sponsor","intro","outro","selfpromo") }) {
             val ranges = runCatching { lib.catalog.segments(item.id) }.getOrDefault(emptyList())
@@ -132,11 +133,14 @@ fun Watch(lib: Library,host: MainActivity,pip: Boolean, back: () -> Unit) {
                 }
                 Text(item.author,Modifier.padding(horizontal = 16.dp),fontWeight = FontWeight.SemiBold)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp),contentPadding = PaddingValues(horizontal = 14.dp)) {
+                    if (item.youtube) {
+                        item { OutlinedButton({ lib.browseYouTube(videoUrl(item)) }) { Text("Watch on site") } }
+                        item { OutlinedButton({ host.officialYouTube(videoUrl(item)) }) { Text("YouTube ↗") } }
+                    }
                     item { FilledTonalButton({ lib.favorite(item) }) { Text(if (lib.saved.any { it.id == item.id }) "Saved" else "Save") } }
                     if (item.youtube) {
                         item { FilledTonalButton({ sheet = "Description" }) { Text("Description") } }
                         item { FilledTonalButton({ sheet = "Comments" }) { Text("Comments") } }
-                        item { OutlinedButton({ host.openWeb("https://www.youtube.com/watch?v=${item.id}") }) { Text("YouTube ↗") } }
                     }
                 }
                 dislikes?.let { Text("Estimated dislikes · ${NumberFormat.getInstance().format(it)} · RYD",Modifier.padding(16.dp)) }

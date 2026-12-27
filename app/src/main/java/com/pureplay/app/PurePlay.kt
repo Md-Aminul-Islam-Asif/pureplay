@@ -81,6 +81,13 @@ fun PurePlay(host: MainActivity, pip: Boolean, lib: Library = viewModel()) {
     val filePicker = rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
         uris.forEach { lib.import(it) }
     }
+    fun navigate(target: Selection) {
+        when {
+            target.needsWebSearch() -> lib.browseYouTube(youtubePage(target.query,target.music))
+            target.section == "Shorts" && lib.preferOfficial -> lib.browseYouTube("https://m.youtube.com/shorts/")
+            else -> selection = target
+        }
+    }
     fun back() {
         when {
             lib.fullscreen -> lib.fullscreen = false
@@ -95,11 +102,14 @@ fun PurePlay(host: MainActivity, pip: Boolean, lib: Library = viewModel()) {
 
     PureTheme(lib.theme, lib.accent) {
         Surface(Modifier.fillMaxSize()) {
-            if (!pip && !lib.expanded) {
+            val browser = lib.browserUrl
+            if (browser != null && !pip) {
+                key(browser) { YouTubeBrowse(host,lib,browser) }
+            } else if (!pip && !lib.expanded) {
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                     val sub = selection.parent != null || selection.query.isNotBlank() || selection.section in listOf("Likes","Playlists")
                     if (searching) SearchBox(selection.query, { searching = false }) { text ->
-                        selection = Selection(music = lib.music,query = text)
+                        navigate(Selection(music = lib.music,query = text))
                         searching = false
                     } else Row(Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 6.dp),verticalAlignment = Alignment.CenterVertically) {
                         if (sub) {
@@ -122,7 +132,7 @@ fun PurePlay(host: MainActivity, pip: Boolean, lib: Library = viewModel()) {
                         IconButton({ settings = true }) { Icon(Icons.Rounded.Settings,"Settings") }
                     }
                     Box(Modifier.weight(1f)) {
-                        Browse(lib,selection,{ selection = it },{ settings = true },{ importing = true })
+                        Browse(lib,selection,::navigate,{ settings = true },{ importing = true })
                     }
                     if (lib.current?.youtube == false) MiniPlayer(lib)
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface,windowInsets = WindowInsets(0)) {
@@ -131,7 +141,7 @@ fun PurePlay(host: MainActivity, pip: Boolean, lib: Library = viewModel()) {
                             "Shorts" to Icons.Rounded.SlowMotionVideo,"Subscriptions" to Icons.Rounded.Subscriptions,"You" to Icons.Rounded.AccountCircle)
                         tabs.forEach { (name,icon) ->
                             NavigationBarItem(selection.section == name, {
-                                selection = Selection(name,lib.music)
+                                navigate(Selection(name,lib.music))
                                 searching = false
                             }, icon = { Icon(icon, name) },label = {
                                 Text(if (name == "You" && lib.music) "Library" else name,
@@ -141,7 +151,7 @@ fun PurePlay(host: MainActivity, pip: Boolean, lib: Library = viewModel()) {
                     }
                 }
             }
-            if (lib.current != null && (lib.expanded || pip)) Watch(lib,host,pip,::back)
+            if (browser == null && lib.current != null && (lib.expanded || pip)) Watch(lib,host,pip,::back)
             if (settings) Settings(lib,{ settings = false },{ authorize(true) },{ check++ })
             if (importing) ImportSheet(lib,{ importing = false }) {
                 importing = false
