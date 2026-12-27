@@ -19,6 +19,7 @@ local.properties
 **/.env*
 !**/.env.example
 web/public/dist/
+web/out/
 web/*.tsbuildinfo
 tmp/
 captures/
