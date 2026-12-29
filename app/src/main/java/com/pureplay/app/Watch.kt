@@ -34,6 +34,9 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.Lifecycle
 
 import java.text.NumberFormat
+import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
+import androidx.lifecycle.compose.LocalLifecycleOwner
 
 @Composable
 fun MiniPlayer(lib: Library) {
@@ -63,19 +66,102 @@ fun MiniPlayer(lib: Library) {
 fun Embed(lib: Library,item: Entry, seek: Pair<Int,Int>? = null) {
     val context = LocalContext.current
     val filterAds = "allowGuestAds" !in lib.filters
+    var pending by remember(item.id,filterAds) { mutableStateOf(filterAds) }
+    var source by remember(item.id,filterAds) { mutableStateOf<PublicVideo?>(null) }
+    LaunchedEffect(item.id, filterAds) {
+        if (filterAds) {
+            source = lib.catalog.publicSource(item.id,lib.music)
+            pending = false
+        }
+    }
+    val segments by produceState(emptyList<Segment>(), item.id, lib.filters) {
+        value = if (lib.filters.any { it in listOf("sponsor","intro","outro","selfpromo") }) {
+            runCatching { lib.catalog.segments(item.id) }.getOrDefault(emptyList()).filter { it.category in lib.filters }
+        } else emptyList()
+    }
+    if (pending) {
+        Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        return
+    }
+    source?.let { video ->
+        val player = remember(video) { inlineVideo(context,video.url,video.hls,video.audioOnly) }
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        DisposableEffect(player) {
+            player.addListener(object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) { source = null }
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_ENDED && lib.music && lib.current?.id == item.id) {
+                        val index = lib.queue.indexOfFirst { it.id == item.id }
+                        if (index >= 0) lib.queue.getOrNull(index + 1)?.let { lib.open(it,lib.queue) }
+                    }
+                }
+            })
+            player.prepare()
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) player.play()
+            onDispose { player.release() }
+        }
+        LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { player.pause() }
+        LaunchedEffect(player) {
+            delay(8000)
+            if (player.playbackState == Player.STATE_BUFFERING && player.currentPosition == 0L) source = null
+        }
+        LaunchedEffect(player,seek) { seek?.let { player.seekTo(it.first * 1000L) } }
+        LaunchedEffect(player,segments) {
+            while (segments.isNotEmpty()) {
+                delay(400)
+                if (!player.isPlaying || !player.isCurrentMediaItemSeekable) continue
+                val time = player.currentPosition / 1000.0
+                segments.firstOrNull { time >= it.start && time < it.end }?.let { player.seekTo((it.end * 1000).toLong()) }
+            }
+        }
+        if (video.audioOnly) {
+            MusicControls(player,item)
+            return
+        }
+        AndroidView(factory = { GesturePlayerView(it) { up ->
+            if (lib.expanded) lib.fullscreen = up
+        } }, modifier = Modifier.fillMaxSize(), update = { it.player = player }, onRelease = { it.player = null })
+        return
+    }
+    if (!item.embeddable) {
+        Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) {
+            Text("This video requires the YouTube app.",color = Color.White)
+        }
+        return
+    }
     val web = remember(item.id,filterAds) { WebPlayer(context,item.id,filterAds) }
     DisposableEffect(web) { onDispose { web.stopLoading(); web.destroy() } }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { web.pauseVideo() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { web.onResume() }
     key(web) { AndroidView({ web },Modifier.fillMaxSize()) }
-    LaunchedEffect(web,lib.filters) {
-        if (lib.filters.any { it in listOf("sponsor","intro","outro","selfpromo") }) {
-            val ranges = runCatching { lib.catalog.segments(item.id) }.getOrDefault(emptyList())
-            ensureActive()
-            web.skip(ranges.filter { it.category in lib.filters }.map { it.start to it.end })
-        }
+    LaunchedEffect(web,segments) {
+        web.skip(segments.map { it.start to it.end })
     }
     LaunchedEffect(web,seek) { seek?.let { web.seek(it.first) } }
+}
+
+@Composable
+private fun MusicControls(player: Player, item: Entry) {
+    var position by remember(player) { mutableLongStateOf(0L) }
+    var duration by remember(player) { mutableLongStateOf(0L) }
+    var playing by remember(player) { mutableStateOf(false) }
+    LaunchedEffect(player) {
+        while (isActive) {
+            position = player.currentPosition
+            duration = player.duration.coerceAtLeast(0)
+            playing = player.isPlaying
+            delay(250)
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        Cover(item,Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .38f)))
+        FilledIconButton({ if (playing) player.pause() else player.play() },Modifier.align(Alignment.Center)) {
+            Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,"Play or pause")
+        }
+        if (duration > 0) Slider(position.toFloat(), { player.seekTo(it.toLong()) },
+            Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp), valueRange = 0f..duration.toFloat())
+    }
 }
 
 @Composable
@@ -134,7 +220,6 @@ fun Watch(lib: Library,host: MainActivity,pip: Boolean, back: () -> Unit) {
                 Text(item.author,Modifier.padding(horizontal = 16.dp),fontWeight = FontWeight.SemiBold)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp),contentPadding = PaddingValues(horizontal = 14.dp)) {
                     if (item.youtube) {
-                        item { OutlinedButton({ lib.browseYouTube(videoUrl(item)) }) { Text("Watch on site") } }
                         item { OutlinedButton({ host.officialYouTube(videoUrl(item)) }) { Text("YouTube ↗") } }
                     }
                     item { FilledTonalButton({ lib.favorite(item) }) { Text(if (lib.saved.any { it.id == item.id }) "Saved" else "Save") } }

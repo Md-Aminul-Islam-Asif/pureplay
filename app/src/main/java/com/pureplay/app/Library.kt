@@ -47,7 +47,6 @@ class Library(private val app: Application) : AndroidViewModel(app) {
     var expanded by mutableStateOf(false)
     var fullscreen by mutableStateOf(false)
     var message by mutableStateOf<String?>(null)
-    var browserUrl by mutableStateOf<String?>(null)
     val preferOfficial get() = "official" in filters
     var player by mutableStateOf<MediaController?>(null)
     var playing by mutableStateOf(false)
@@ -115,17 +114,11 @@ class Library(private val app: Application) : AndroidViewModel(app) {
             history = save("history",(listOf(item) + history).distinctBy { it.id }.take(80))
     }
 
-    fun browseYouTube(url: String) {
-        player?.pause()
-        if (preferOfficial && app.officialYouTube(url)) return
-        browserUrl = url
-    }
-
     fun open(item: Entry, all: List<Entry>, expand: Boolean = true) {
         if (!item.playable) return
-        if (item.youtube && (preferOfficial || !item.embeddable)) {
+        if (item.youtube && preferOfficial && app.officialYouTube(videoUrl(item))) {
+            player?.pause()
             record(item)
-            browseYouTube(videoUrl(item))
             return
         }
         val p = player

@@ -4,6 +4,5 @@ out
 .vercel
 .env*.local
 *.tsbuildinfo
-public/dist/PurePlay-v1.0.0-*.apk
-public/dist/PurePlay-v1.0.1-*.apk
-public/dist/PurePlay-v1.0.2-*.apk
+public/dist/PurePlay-*.apk
+!public/dist/PurePlay-v1.1.0-*.apk

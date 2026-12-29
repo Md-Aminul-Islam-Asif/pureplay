@@ -20,7 +20,7 @@ fun videoUrl(item: Entry): String {
 fun youtubePage(query: String = "", music: Boolean = false, filter: SearchFilter = SearchFilter.ALL): String {
     val raw = query.trim()
     linkId(raw)?.let { return videoUrl(Entry.video(it,short = raw.contains("/shorts/"))) }
-    if (raw.isEmpty()) return "https://m.youtube.com/"
+    if (raw.isEmpty()) return if (music) "https://music.youtube.com/" else "https://m.youtube.com/"
     val url = runCatching { URI(raw) }.getOrNull()
     if (url != null && url.scheme == "https" && url.host in setOf("youtube.com","www.youtube.com","m.youtube.com","music.youtube.com")
         && url.userInfo == null && url.port == -1 && (url.path == "/playlist" || url.path.startsWith("/@") || url.path.startsWith("/channel/"))) {

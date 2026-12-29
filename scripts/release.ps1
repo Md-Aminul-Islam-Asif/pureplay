@@ -1,5 +1,5 @@
 # Run under the same Windows account for subsequent releases.
-param([string]$Tag = 'v1.0.3', [switch]$PackageOnly)
+param([string]$Tag = 'v1.1.0', [switch]$PackageOnly)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 $env:GITHUB_REF_NAME = $Tag

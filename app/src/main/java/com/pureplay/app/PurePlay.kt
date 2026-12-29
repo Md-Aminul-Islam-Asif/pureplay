@@ -82,11 +82,11 @@ fun PurePlay(host: MainActivity, pip: Boolean, lib: Library = viewModel()) {
         uris.forEach { lib.import(it) }
     }
     fun navigate(target: Selection) {
-        when {
-            target.needsWebSearch() -> lib.browseYouTube(youtubePage(target.query,target.music))
-            target.section == "Shorts" && lib.preferOfficial -> lib.browseYouTube("https://m.youtube.com/shorts/")
-            else -> selection = target
+        if (target.section == "Shorts" && lib.preferOfficial && host.officialYouTube("https://m.youtube.com/shorts/")) {
+            lib.player?.pause()
+            return
         }
+        selection = target
     }
     fun back() {
         when {
@@ -102,10 +102,7 @@ fun PurePlay(host: MainActivity, pip: Boolean, lib: Library = viewModel()) {
 
     PureTheme(lib.theme, lib.accent) {
         Surface(Modifier.fillMaxSize()) {
-            val browser = lib.browserUrl
-            if (browser != null && !pip) {
-                key(browser) { YouTubeBrowse(host,lib,browser) }
-            } else if (!pip && !lib.expanded) {
+            if (!pip && !lib.expanded) {
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                     val sub = selection.parent != null || selection.query.isNotBlank() || selection.section in listOf("Likes","Playlists")
                     if (searching) SearchBox(selection.query, { searching = false }) { text ->
@@ -151,7 +148,7 @@ fun PurePlay(host: MainActivity, pip: Boolean, lib: Library = viewModel()) {
                     }
                 }
             }
-            if (browser == null && lib.current != null && (lib.expanded || pip)) Watch(lib,host,pip,::back)
+            if (lib.current != null && (lib.expanded || pip)) Watch(lib,host,pip,::back)
             if (settings) Settings(lib,{ settings = false },{ authorize(true) },{ check++ })
             if (importing) ImportSheet(lib,{ importing = false }) {
                 importing = false

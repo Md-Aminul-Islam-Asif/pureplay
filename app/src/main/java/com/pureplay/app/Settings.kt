@@ -60,7 +60,7 @@ fun Settings(lib: Library, dismiss: () -> Unit, connect: () -> Unit, check: () -
                         lib.persist()
                     })
                 }
-                Text("Filters known ad requests in videos, Shorts and guest browsing. The mobile site also hides sponsored cards and skips ads when a Skip button is available. Some video ads may still play. External apps are unaffected.",
+                Text("Filters known ad requests and skips detected ads when possible in the embedded player. Some in-stream ads may still play.",
                     style = MaterialTheme.typography.bodySmall)
             }
             Heading("Appearance")

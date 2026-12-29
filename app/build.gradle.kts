@@ -20,8 +20,8 @@ android {
         applicationId = "com.pureplay.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = config("PUREPLAY_CODE", "10003").toInt()
-        versionName = config("PUREPLAY_VERSION", "1.0.3")
+        versionCode = config("PUREPLAY_CODE", "10100").toInt()
+        versionName = config("PUREPLAY_VERSION", "1.1.0")
         buildConfigField("String", "UPDATE_URL", literal(config("PUREPLAY_UPDATE_URL")))
         buildConfigField("String", "YOUTUBE_KEY", literal(config("YOUTUBE_API_KEY")))
     }

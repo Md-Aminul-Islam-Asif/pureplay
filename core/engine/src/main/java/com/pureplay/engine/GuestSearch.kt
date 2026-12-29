@@ -23,26 +23,65 @@ fun Selection.searchParameters(): Map<String,String> {
     return params
 }
 
-/** Parse only visible video listings on a public search page. No login, continuation,
- * player, advertising or session data is used by the catalog. */
+internal data class GuestPage(val entries: List<Entry>, val next: String?, val version: String, val client: String = "WEB")
+
+/** Some responses supply JSON inside an escaped JavaScript string. Decode data only. */
+internal fun initialObject(text: String): JSONObject {
+    val raw = text.trim().removeSuffix(";").trim()
+    if (!raw.startsWith("'") || !raw.endsWith("'")) return JSONObject(raw)
+    val escapes = Regex("""\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)""")
+    val json = escapes.replace(raw.substring(1,raw.lastIndex)) {
+        val part = it.groupValues[1]
+        when (part) {
+            "n" -> "\n"
+            "r" -> "\r"
+            "t" -> "\t"
+            else -> if (part.length == 1) part else part.drop(1).toInt(16).toChar().toString()
+        }
+    }
+    return JSONObject(json)
+}
+
+/** Only traverse listing containers, excluding promoted slots and unrelated metadata. */
 internal object GuestSearch {
     private val assignment = Regex("""var\s+ytInitialData\s*=\s*""")
     private val idPattern = Regex("[a-zA-Z0-9_-]{11}")
     private val duration = Regex("""\d{1,3}:\d\d(?::\d\d)?""")
 
-    fun parse(html: String, filter: SearchFilter): List<Entry> {
-        val start = (assignment.find(html)?.range?.last ?: return emptyList()) + 1
-        val end = html.indexOf("</script>",start).takeIf { it >= 0 } ?: return emptyList()
-        val root = JSONObject(html.substring(start,end).trim().removeSuffix(";")).optJSONObject("contents")
-            ?: return emptyList()
+    fun parse(html: String, filter: SearchFilter) = page(html,filter).entries
+
+    fun page(html: String, filter: SearchFilter): GuestPage {
+        val empty = GuestPage(emptyList(),null,"")
+        val start = (assignment.find(html)?.range?.last ?: return empty) + 1
+        val end = html.indexOf("</script>",start).takeIf { it >= 0 } ?: return empty
+        val root = initialObject(html.substring(start,end)).optJSONObject("contents")
+            ?: return empty
         val primary = root.obj("twoColumnSearchResultsRenderer","primaryContents")
-            ?: root.optJSONObject("singleColumnSearchResultsRenderer") ?: return emptyList()
+            ?: root.optJSONObject("singleColumnSearchResultsRenderer")
+            ?: root.optJSONObject("twoColumnBrowseResultsRenderer")
+            ?: root.optJSONObject("singleColumnBrowseResultsRenderer")
+            ?: root.optJSONObject("sectionListRenderer") ?: root.optJSONObject("richGridRenderer") ?: return empty
+        val version = Regex(""""INNERTUBE_CLIENT_VERSION"\s*:\s*"([^"]+)"""").find(html)?.groupValues?.get(1).orEmpty()
+        val client = if (html.contains(""""clientName":"MWEB"""")) "MWEB" else "WEB"
+        return read(primary,filter,version).copy(client = client)
+    }
+
+    fun continuation(response: JSONObject, filter: SearchFilter, version: String): GuestPage {
+        val commands = response.optJSONArray("onResponseReceivedCommands")
+            ?: response.optJSONArray("onResponseReceivedActions")
+        return read(commands,filter,version)
+    }
+
+    private fun read(primary: Any?, filter: SearchFilter, version: String): GuestPage {
+        var next: String? = null
         val cards = linkedMapOf<String,Entry>()
         fun visit(node: Any?, depth: Int) {
-            if (depth > 15 || cards.size >= 60) return
+            if (depth > 22 || cards.size >= 100) return
             when (node) {
                 is JSONArray -> for (i in 0 until node.length()) visit(node.opt(i),depth+1)
                 is JSONObject -> {
+                    val command = node.obj("continuationItemRenderer","continuationEndpoint","continuationCommand")
+                    if (command != null && version.isNotBlank()) next = command.optString("token").takeIf { it.isNotBlank() }
                     val entry = card(node,filter)
                     if (entry != null) cards.putIfAbsent(entry.id,entry)
                     else for (key in containers) node.opt(key)?.let { visit(it,depth+1) }
@@ -50,12 +89,13 @@ internal object GuestSearch {
             }
         }
         visit(primary,0)
-        return cards.values.toList()
+        return GuestPage(cards.values.toList(),next,version)
     }
 
     private val containers = listOf("sectionListRenderer","contents","itemSectionRenderer","shelfRenderer",
         "content","verticalListRenderer","horizontalListRenderer","reelShelfRenderer","items","richItemRenderer",
-        "richGridRenderer","gridRenderer")
+        "richGridRenderer","gridRenderer","tabs","tabRenderer","playlistVideoListRenderer","richSectionRenderer","richShelfRenderer",
+        "appendContinuationItemsAction","continuationItems")
 
     private fun JSONObject.obj(vararg path: String): JSONObject? {
         var current = this
@@ -73,7 +113,9 @@ internal object GuestSearch {
     private fun card(node: JSONObject,filter: SearchFilter): Entry? {
         val lock = node.optJSONObject("lockupViewModel")
         val reel = node.optJSONObject("shortsLockupViewModel") ?: node.optJSONObject("reelItemRenderer")
-        val v = node.optJSONObject("videoRenderer") ?: node.optJSONObject("compactVideoRenderer") ?: lock ?: reel ?: return null
+        val v = node.optJSONObject("videoRenderer") ?: node.optJSONObject("compactVideoRenderer")
+            ?: node.optJSONObject("videoWithContextRenderer")
+            ?: node.optJSONObject("playlistVideoRenderer") ?: node.optJSONObject("gridVideoRenderer") ?: lock ?: reel ?: return null
         if (lock != null && lock.optString("contentType") != "LOCKUP_CONTENT_TYPE_VIDEO") return null
         val id = v.optString("videoId").ifEmpty { v.optString("contentId") }.ifEmpty {
             v.obj("onTap","innertubeCommand","reelWatchEndpoint")?.optString("videoId").orEmpty()

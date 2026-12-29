@@ -35,11 +35,27 @@ fun Browse(lib: Library, selection: Selection, change: (Selection) -> Unit, sett
     var feed by remember(selection,catalog) { mutableStateOf(listOf<Entry>()) }
     var loading by remember(selection,catalog) { mutableStateOf(true) }
     var issue by remember(selection,catalog) { mutableStateOf<String?>(null) }
+    var loadingMore by remember(selection,catalog) { mutableStateOf(false) }
+    var hasMore by remember(selection,catalog) { mutableStateOf(false) }
+    LaunchedEffect(selection,catalog,loadingMore) {
+        if (loadingMore) {
+            try {
+                feed = catalog.more(selection)
+                hasMore = catalog.hasMore(selection)
+            } catch (e: Exception) {
+                ensureActive()
+                lib.message = "Couldn’t load more results. Try again."
+            } finally { loadingMore = false }
+        }
+    }
     LaunchedEffect(selection,retry,catalog) {
         if (unlocked && section !in listOf("You","Explore")) {
             loading = true
             issue = null
-            try { feed = catalog.browse(selection) }
+            try {
+                feed = catalog.browse(selection)
+                hasMore = catalog.hasMore(selection)
+            }
             catch (e: Exception) { ensureActive(); issue = e.message ?: "Couldn’t connect" }
             finally { loading = false }
         }
@@ -77,9 +93,8 @@ fun Browse(lib: Library, selection: Selection, change: (Selection) -> Unit, sett
                     item {
                         val categories = if (music) listOf("All","Chill","Workout","Focus","Indie","Jazz")
                             else YouTube.categories.keys.toList() + listOf("Live","News","Technology","Travel","Learning")
-                        Options(listOf("All YouTube") + categories,category) { choice ->
+                        Options(categories,category) { choice ->
                             when {
-                                choice == "All YouTube" -> lib.browseYouTube(youtubePage())
                                 choice == "Live" -> change(selection.copy(query = "live",filter = SearchFilter.LIVE))
                                 choice != "All" && (!catalog.configured || choice !in YouTube.categories) ->
                                     change(selection.copy(query = choice))
@@ -103,31 +118,23 @@ fun Browse(lib: Library, selection: Selection, change: (Selection) -> Unit, sett
                     Options(SearchFilter.entries.map { it.label },selection.filter.label) { choice ->
                         change(selection.copy(filter = SearchFilter.entries.first { it.label == choice }))
                     }
-                    TextButton({ lib.browseYouTube(youtubePage(query,music,selection.filter)) },Modifier.padding(horizontal = 12.dp)) {
-                        Text("See all YouTube results")
-                    }
                 }
                 when {
                     loading -> item { Box(Modifier.fillMaxWidth().padding(48.dp),contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
                     issue != null || feed.isEmpty() -> item {
-                        val external = query.isNotBlank() || section == "Shorts"
-                        Empty(Icons.Rounded.PlayCircle,"Nothing to show",if (query.isNotBlank()) "Try the full YouTube results for this search." else issue ?: "Try again later.",
-                            if (external) "Open YouTube" else "Try again") {
-                            if (external) lib.browseYouTube(if (section == "Shorts") "https://m.youtube.com/shorts/"
-                                else youtubePage(query,music,selection.filter))
-                            else retry++
+                        Empty(Icons.Rounded.PlayCircle,"Nothing to show",issue ?: "Try another search or filter.",
+                            "Try again") {
+                            retry++
                         }
                     }
                     else -> {
-                        item { Text(if (!catalog.configured && query.isBlank()) "Featured channels" else "YouTube",Modifier.padding(horizontal = 16.dp,vertical = 10.dp),style = MaterialTheme.typography.labelLarge,color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         items(feed,key = { it.id },contentType = { it.kind }) { item ->
                             if (music || !item.playable) SmallRow(item) { play(item) } else VideoCard(item) { play(item) }
                         }
-                        if (query.isNotBlank() && linkId(query) == null) item {
+                        if (hasMore) item {
                             Box(Modifier.fillMaxWidth().padding(12.dp),contentAlignment = Alignment.Center) {
-                                FilledTonalButton({ lib.browseYouTube(youtubePage(query,music,selection.filter)) }) {
-                                    Text("More results on YouTube")
-                                }
+                                if (loadingMore) CircularProgressIndicator()
+                                else FilledTonalButton({ loadingMore = true }) { Text("Load more results") }
                             }
                         }
                     }

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, mkdirSync, copyFileSync, writeFileSync, existsSync } from 'node:fs'
 import { version } from './version.mjs'
 
-const { GITHUB_REPOSITORY: repo, GITHUB_REF_NAME: tag = 'v1.0.3' } = process.env
+const { GITHUB_REPOSITORY: repo, GITHUB_REF_NAME: tag = 'v1.1.0' } = process.env
 const dist = process.argv[2] || 'web/public/dist'
 const { versionName, versionCode } = version(tag)
 const base = repo ? `https://github.com/${repo}/releases/download/${tag}` : '/dist'
