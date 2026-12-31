@@ -21,6 +21,17 @@ class YouTube(private val key: String, private val bearer: String?, private val 
     val configured get() = connected || key.isNotBlank()
     private val musicCatalog = MusicCatalog(http)
 
+    suspend fun extractedSource(id: String, music: Boolean): PublicVideo? = withContext(Dispatchers.IO) {
+        try {
+            ExtractorSource.resolve(id,music)
+        } catch (_: LinkageError) {
+            null
+        } catch (_: Exception) {
+            ensureActive()
+            null
+        }
+    }
+
     suspend fun publicSource(id: String, music: Boolean): PublicVideo? = withContext(Dispatchers.IO) {
         try {
             val request = Request.Builder().url("https://www.youtube.com/watch?v=$id").build()

@@ -50,6 +50,18 @@ class Library(private val app: Application) : AndroidViewModel(app) {
     val preferOfficial get() = "official" in filters
     var player by mutableStateOf<MediaController?>(null)
     var playing by mutableStateOf(false)
+    enum class Playback { LOCAL, LOADING, STREAM, UNAVAILABLE, EMBED }
+    var playback by mutableStateOf(Playback.LOCAL)
+        private set
+    var streamAudio by mutableStateOf(false)
+        private set
+    private var musicQueue = false
+    private var resolving: Job? = null
+    private var prefetch: Job? = null
+    private var buffering: Job? = null
+    private var sponsorJob: Job? = null
+    private var usingExtractor = false
+    val canMinimize get() = playback == Playback.STREAM || playback == Playback.LOCAL
     var authWanted get() = prefs.getBoolean("connected",false)
         set(value) { prefs.edit().putBoolean("connected",value).apply() }
 
@@ -61,18 +73,54 @@ class Library(private val app: Application) : AndroidViewModel(app) {
                 p.addListener(object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
                     override fun onPlayerError(error: PlaybackException) {
+                        if (playback == Playback.STREAM) {
+                            retryStream()
+                            return
+                        }
                         message = "Couldn’t play this file. Check the link, format or access permission."
                     }
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (playback != Playback.STREAM) return
+                        if (playbackState == Player.STATE_READY) {
+                            buffering?.cancel()
+                            prepareNext(p)
+                        }
+                        if (playbackState == Player.STATE_ENDED && musicQueue) {
+                            val index = queue.indexOfFirst { it.id == current?.id }
+                            if (index >= 0) queue.getOrNull(index+1)?.let { next ->
+                                open(next,queue,expanded,asMusic = true)
+                            }
+                        }
+                    }
                     override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
-                        val next = queue.find { it.id == item?.mediaId && !it.youtube } ?: return
-                        if (current?.youtube == false) { current = next; record(next) }
+                        if (item == null || item.mediaId == current?.id) return
+                        val next = queue.find { it.id == item.mediaId } ?: return
+                        if (next.youtube && playback != Playback.STREAM) return
+                        current = next
+                        record(next)
+                        if (next.youtube) {
+                            prefetch?.cancel()
+                            prefetch = null
+                            streamAudio = item.mediaMetadata.extras?.getBoolean("audio") == true
+                            usingExtractor = item.mediaMetadata.extras?.getBoolean("extractor") == true
+                            watchSegments(next,p)
+                            prepareNext(p)
+                        }
                     }
                 })
                 val active = p.currentMediaItem
-                if (active != null) {
+                if (active != null && current == null) {
                     val restored = (files + history).distinctBy { it.id }
                     queue = (0 until p.mediaItemCount).mapNotNull { i -> restored.find { it.id == p.getMediaItemAt(i).mediaId } }
                     current = queue.find { it.id == active.mediaId }
+                    if (active.mediaMetadata.extras?.getBoolean("online") == true) {
+                        playback = Playback.STREAM
+                        streamAudio = active.mediaMetadata.extras?.getBoolean("audio") == true
+                        musicQueue = active.mediaMetadata.extras?.getBoolean("music") == true
+                        if (current == null) current = Entry.video(active.mediaId,
+                            active.mediaMetadata.title.toString(),active.mediaMetadata.artist.toString())
+                        current?.let { watchSegments(it,p) }
+                    }
                     playing = p.isPlaying
                 }
             } catch (_: Exception) { message = "Couldn’t connect to the media service." }
@@ -114,21 +162,134 @@ class Library(private val app: Application) : AndroidViewModel(app) {
             history = save("history",(listOf(item) + history).distinctBy { it.id }.take(80))
     }
 
-    fun open(item: Entry, all: List<Entry>, expand: Boolean = true) {
+    private fun cancelStream() {
+        resolving?.cancel()
+        prefetch?.cancel()
+        buffering?.cancel()
+        sponsorJob?.cancel()
+        streamAudio = false
+        playback = Playback.LOCAL
+    }
+
+    private fun retryStream() {
+        val item = current ?: return
+        val retry = usingExtractor
+        cancelStream()
+        player?.stop()
+        player?.clearMediaItems()
+        if (retry) startStream(item,false) else streamUnavailable()
+    }
+
+    private fun streamUnavailable() {
+        playback = Playback.UNAVAILABLE
+        if (!expanded && current?.kind != "short") expanded = true
+    }
+
+    fun retryNative() {
+        val item = current ?: return
+        if (playback == Playback.UNAVAILABLE) startStream(item,true)
+    }
+
+    fun allowEmbeddedPlayback() {
+        if (playback == Playback.UNAVAILABLE && current?.embeddable == true) playback = Playback.EMBED
+    }
+
+    private fun startStream(item: Entry, extractor: Boolean) {
+        val controller = player
+        if (controller == null) {
+            streamUnavailable()
+            return
+        }
+        playback = Playback.LOADING
+        resolving = viewModelScope.launch {
+            val extracted = if (extractor) catalog.extractedSource(item.id,musicQueue) else null
+            val video = extracted ?: catalog.publicSource(item.id,musicQueue)
+            ensureActive()
+            if (video == null) {
+                if ("allowGuestAds" in filters) playback = Playback.EMBED else streamUnavailable()
+                return@launch
+            }
+            usingExtractor = extracted != null
+            streamAudio = video.audioOnly
+            val media = streamItem(item,video,usingExtractor)
+            playback = Playback.STREAM
+            controller.setMediaItem(media)
+            controller.prepare()
+            controller.play()
+            watchSegments(item,controller)
+            buffering = viewModelScope.launch {
+                delay(10000)
+                if (controller.playbackState == Player.STATE_BUFFERING && controller.currentPosition == 0L) retryStream()
+            }
+        }
+    }
+
+    private fun streamItem(item: Entry, video: PublicVideo, extracted: Boolean): MediaItem {
+        val extras = android.os.Bundle().apply {
+            putBoolean("online",true)
+            putBoolean("audio",video.audioOnly)
+            putBoolean("extractor",extracted)
+            putBoolean("music",musicQueue)
+        }
+        val metadata = MediaMetadata.Builder().setTitle(item.title).setArtist(item.author)
+            .setArtworkUri(Uri.parse(item.image)).setExtras(extras).build()
+        return MediaItem.Builder().setMediaId(item.id).setUri(video.url).withAudioTrack(video.audioUrl)
+            .setMimeType(when {
+                video.audioOnly -> MimeTypes.AUDIO_MP4
+                video.hls -> MimeTypes.APPLICATION_M3U8
+                else -> MimeTypes.VIDEO_MP4
+            }).setMediaMetadata(metadata).build()
+    }
+
+    private fun prepareNext(controller: Player) {
+        if (!musicQueue || controller.hasNextMediaItem() || prefetch?.isActive == true) return
+        val index = queue.indexOfFirst { it.id == current?.id }
+        if (index < 0) return
+        val next = queue.getOrNull(index+1) ?: return
+        prefetch = viewModelScope.launch {
+            val extracted = catalog.extractedSource(next.id,true)
+            val video = extracted ?: catalog.publicSource(next.id,true) ?: return@launch
+            ensureActive()
+            if (current?.id == queue.getOrNull(index)?.id && !controller.hasNextMediaItem() &&
+                controller.playbackState != Player.STATE_ENDED) {
+                controller.addMediaItem(streamItem(next,video,extracted != null))
+            }
+        }
+    }
+
+    private fun watchSegments(item: Entry, controller: Player) {
+        sponsorJob?.cancel()
+        if (filters.none { it in listOf("sponsor","intro","outro","selfpromo") }) return
+        sponsorJob = viewModelScope.launch {
+            val ranges = runCatching { catalog.segments(item.id) }.getOrDefault(emptyList())
+            while (isActive && ranges.isNotEmpty()) {
+                delay(400)
+                if (!controller.isPlaying || !controller.isCurrentMediaItemSeekable) continue
+                val time = controller.currentPosition / 1000.0
+                ranges.firstOrNull { it.category in filters && time >= it.start && time < it.end }
+                    ?.let { controller.seekTo((it.end * 1000).toLong()) }
+            }
+        }
+    }
+
+    fun open(item: Entry, all: List<Entry>, expand: Boolean = true, asMusic: Boolean = music) {
         if (!item.playable) return
-        if (item.youtube && preferOfficial && app.officialYouTube(videoUrl(item))) {
+        if (item.youtube && expand && preferOfficial && app.officialYouTube(videoUrl(item))) {
             player?.pause()
             record(item)
             return
         }
         val p = player
         if (!item.youtube && p == null) { message = "Player is still connecting. Try again."; return }
+        cancelStream()
+        musicQueue = asMusic
         queue = (all + item).filter { it.playable && it.youtube == item.youtube }.distinctBy { it.id }
         current = item
         expanded = expand
         if (item.youtube) {
             p?.stop()
             p?.clearMediaItems()
+            startStream(item,true)
         } else {
             val media = queue.map { track ->
                 val metadata = MediaMetadata.Builder().setTitle(track.title).setArtist(track.author).setAlbumTitle(track.album)
@@ -144,6 +305,7 @@ class Library(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun close() {
+        cancelStream()
         player?.stop()
         player?.clearMediaItems()
         current = null

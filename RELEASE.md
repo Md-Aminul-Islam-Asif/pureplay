@@ -1,1 +1,3 @@
-Native PurePlay Home, Shorts and Music screens. Browse public listings and play available direct formats with Media3. The embedded fallback filters known ad requests and skips detected ads when possible. Availability varies by video.
+• Play compatible videos, Shorts and YouTube Music tracks through the Android media service.
+• Minimize native streams into the mini player or control playback from the lock screen.
+• Use NewPipe Extractor for public streams, including separate video and audio tracks. The embedded fallback may show ads and pauses in the background.

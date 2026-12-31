@@ -4,7 +4,13 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 import org.json.JSONTokener
 
-data class PublicVideo(val url: String, val hls: Boolean, val audioOnly: Boolean = false)
+data class PublicVideo(val url: String, val hls: Boolean, val audioOnly: Boolean = false, val audioUrl: String? = null)
+
+internal fun mediaUrl(raw: String): String? {
+    val url = raw.toHttpUrlOrNull() ?: return null
+    return raw.takeIf { url.isHttps && url.host.endsWith(".googlevideo.com") &&
+        url.port == 443 && url.username.isEmpty() && url.password.isEmpty() }
+}
 
 internal fun publicVideo(html: String, id: String, music: Boolean = false): PublicVideo? {
     val start = Regex("""var\s+ytInitialPlayerResponse\s*=\s*""").find(html)?.range?.last ?: return null
@@ -13,11 +19,6 @@ internal fun publicVideo(html: String, id: String, music: Boolean = false): Publ
     if (response.optJSONObject("videoDetails")?.optString("videoId") != id ||
         response.optJSONObject("playabilityStatus")?.optString("status") != "OK") return null
     val data = response.optJSONObject("streamingData") ?: return null
-    fun mediaUrl(raw: String): String? {
-        val url = raw.toHttpUrlOrNull() ?: return null
-        return raw.takeIf { url.isHttps && url.host.endsWith(".googlevideo.com") &&
-            url.port == 443 && url.username.isEmpty() && url.password.isEmpty() }
-    }
     fun bestFormat(audio: Boolean): PublicVideo? {
         val formats = data.optJSONArray(if (audio) "adaptiveFormats" else "formats") ?: return null
         val type = if (audio) "audio/mp4" else "video/mp4"

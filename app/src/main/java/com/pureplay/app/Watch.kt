@@ -35,8 +35,6 @@ import androidx.lifecycle.Lifecycle
 
 import java.text.NumberFormat
 import androidx.media3.common.Player
-import androidx.media3.common.PlaybackException
-import androidx.lifecycle.compose.LocalLifecycleOwner
 
 @Composable
 fun MiniPlayer(lib: Library) {
@@ -63,65 +61,47 @@ fun MiniPlayer(lib: Library) {
 }
 
 @Composable
-fun Embed(lib: Library,item: Entry, seek: Pair<Int,Int>? = null) {
-    val context = LocalContext.current
-    val filterAds = "allowGuestAds" !in lib.filters
-    var pending by remember(item.id,filterAds) { mutableStateOf(filterAds) }
-    var source by remember(item.id,filterAds) { mutableStateOf<PublicVideo?>(null) }
-    LaunchedEffect(item.id, filterAds) {
-        if (filterAds) {
-            source = lib.catalog.publicSource(item.id,lib.music)
-            pending = false
+fun StreamSurface(lib: Library, item: Entry, seek: Pair<Int,Int>? = null, pip: Boolean = false) {
+    val player = lib.player
+    when {
+        item.id != lib.current?.id || lib.playback == Library.Playback.LOADING -> {
+            Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) {
+                Cover(item,Modifier.fillMaxSize())
+                CircularProgressIndicator()
+            }
+        }
+        lib.playback == Library.Playback.UNAVAILABLE -> {
+            Column(Modifier.fillMaxSize(),horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center) {
+                Text("Direct playback unavailable",color = Color.White)
+                FilledTonalButton(lib::retryNative) { Text("Retry") }
+                if (item.embeddable) {
+                    TextButton(lib::allowEmbeddedPlayback) { Text("Play embedded · May show ads",color = Color.White) }
+                }
+            }
+        }
+        lib.playback == Library.Playback.EMBED -> Embed(lib,item,seek)
+        player != null && lib.playback == Library.Playback.STREAM -> {
+            LaunchedEffect(player,seek) { seek?.let { player.seekTo(it.first * 1000L) } }
+            if (lib.streamAudio) MusicControls(player,item)
+            else AndroidView(factory = { GesturePlayerView(it) { up ->
+                if (lib.expanded) lib.fullscreen = up
+            } }, modifier = Modifier.fillMaxSize(), update = {
+                it.player = player
+                it.useController = !pip
+            }, onRelease = { it.player = null })
         }
     }
+}
+
+@Composable
+private fun Embed(lib: Library,item: Entry, seek: Pair<Int,Int>?) {
+    val context = LocalContext.current
+    val filterAds = "allowGuestAds" !in lib.filters
     val segments by produceState(emptyList<Segment>(), item.id, lib.filters) {
         value = if (lib.filters.any { it in listOf("sponsor","intro","outro","selfpromo") }) {
             runCatching { lib.catalog.segments(item.id) }.getOrDefault(emptyList()).filter { it.category in lib.filters }
         } else emptyList()
-    }
-    if (pending) {
-        Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        return
-    }
-    source?.let { video ->
-        val player = remember(video) { inlineVideo(context,video.url,video.hls,video.audioOnly) }
-        val lifecycle = LocalLifecycleOwner.current.lifecycle
-        DisposableEffect(player) {
-            player.addListener(object : Player.Listener {
-                override fun onPlayerError(error: PlaybackException) { source = null }
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (playbackState == Player.STATE_ENDED && lib.music && lib.current?.id == item.id) {
-                        val index = lib.queue.indexOfFirst { it.id == item.id }
-                        if (index >= 0) lib.queue.getOrNull(index + 1)?.let { lib.open(it,lib.queue) }
-                    }
-                }
-            })
-            player.prepare()
-            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) player.play()
-            onDispose { player.release() }
-        }
-        LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { player.pause() }
-        LaunchedEffect(player) {
-            delay(8000)
-            if (player.playbackState == Player.STATE_BUFFERING && player.currentPosition == 0L) source = null
-        }
-        LaunchedEffect(player,seek) { seek?.let { player.seekTo(it.first * 1000L) } }
-        LaunchedEffect(player,segments) {
-            while (segments.isNotEmpty()) {
-                delay(400)
-                if (!player.isPlaying || !player.isCurrentMediaItemSeekable) continue
-                val time = player.currentPosition / 1000.0
-                segments.firstOrNull { time >= it.start && time < it.end }?.let { player.seekTo((it.end * 1000).toLong()) }
-            }
-        }
-        if (video.audioOnly) {
-            MusicControls(player,item)
-            return
-        }
-        AndroidView(factory = { GesturePlayerView(it) { up ->
-            if (lib.expanded) lib.fullscreen = up
-        } }, modifier = Modifier.fillMaxSize(), update = { it.player = player }, onRelease = { it.player = null })
-        return
     }
     if (!item.embeddable) {
         Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) {
@@ -174,8 +154,8 @@ fun Watch(lib: Library,host: MainActivity,pip: Boolean, back: () -> Unit) {
         if (full) bars.hide(WindowInsetsCompat.Type.systemBars())
         onDispose { bars.show(WindowInsetsCompat.Type.systemBars()) }
     }
-    DisposableEffect(item,lib.filters,lib.expanded) {
-        if (item.kind == "local" && "pip" in lib.filters && host.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+    DisposableEffect(item,lib.filters,lib.expanded,lib.playback,p) {
+        if ((item.kind == "local" || (lib.playback == Library.Playback.STREAM && !lib.streamAudio)) && "pip" in lib.filters && host.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
             host.enterVideoPip = {
                 if (p?.isPlaying == true) runCatching {
                     host.enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16,9)).build())
@@ -201,7 +181,7 @@ fun Watch(lib: Library,host: MainActivity,pip: Boolean, back: () -> Unit) {
                     if (item.youtube && delta > 60) back()
                 }) { _,d -> delta += d }
             }) {
-            if (item.youtube) key(item.id) { Embed(lib,item,seek) }
+            if (item.youtube) key(item.id) { StreamSurface(lib,item,seek,pip) }
             else if (p != null) {
                 AndroidView(factory = { GesturePlayerView(it) { up ->
                     if (up) lib.fullscreen = true else back()
@@ -212,12 +192,16 @@ fun Watch(lib: Library,host: MainActivity,pip: Boolean, back: () -> Unit) {
         if (!full) LazyColumn(Modifier.fillMaxSize()) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(back) { Icon(if (item.youtube) Icons.Rounded.Close else Icons.Rounded.KeyboardArrowDown,"Back") }
+                    IconButton(back) { Icon(if (!lib.canMinimize) Icons.Rounded.Close else Icons.Rounded.KeyboardArrowDown,"Back") }
                     Text(item.title,Modifier.weight(1f).clickable { sheet = "Description" },maxLines = 2,
                         overflow = TextOverflow.Ellipsis,fontWeight = FontWeight.Bold,fontSize = 17.sp)
                     IconButton({ lib.fullscreen = true }) { Icon(Icons.Rounded.Fullscreen,"Fullscreen") }
                 }
                 Text(item.author,Modifier.padding(horizontal = 16.dp),fontWeight = FontWeight.SemiBold)
+                if (item.youtube && lib.playback == Library.Playback.EMBED) {
+                    Text("Embedded player · Background play unavailable",Modifier.padding(horizontal = 16.dp),
+                        style = MaterialTheme.typography.bodySmall,color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp),contentPadding = PaddingValues(horizontal = 14.dp)) {
                     if (item.youtube) {
                         item { OutlinedButton({ host.officialYouTube(videoUrl(item)) }) { Text("YouTube ↗") } }

@@ -5,10 +5,33 @@ import android.content.ComponentName
 import android.content.Context
 import androidx.media3.common.*
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.session.*
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+private const val AUDIO_TRACK = "com.pureplay.audioTrack"
+
+fun MediaItem.Builder.withAudioTrack(url: String?): MediaItem.Builder {
+    if (url == null) return this
+    val extras = android.os.Bundle().apply { putString(AUDIO_TRACK,url) }
+    return setRequestMetadata(MediaItem.RequestMetadata.Builder().setExtras(extras).build())
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private class PlaybackSources(private val base: MediaSource.Factory) : MediaSource.Factory by base {
+    override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+        val primary = base.createMediaSource(mediaItem)
+        val url = mediaItem.requestMetadata.extras?.getString(AUDIO_TRACK) ?: return primary
+        val uri = android.net.Uri.parse(url)
+        if (uri.scheme != "https" || uri.host?.endsWith(".googlevideo.com") != true) return primary
+        val audio = MediaItem.Builder().setUri(uri).setMimeType(MimeTypes.AUDIO_MP4).build()
+        return MergingMediaSource(primary,base.createMediaSource(audio))
+    }
+}
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -17,6 +40,7 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(PlaybackSources(DefaultMediaSourceFactory(this)))
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)

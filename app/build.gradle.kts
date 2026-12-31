@@ -20,8 +20,8 @@ android {
         applicationId = "com.pureplay.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = config("PUREPLAY_CODE", "10100").toInt()
-        versionName = config("PUREPLAY_VERSION", "1.1.0")
+        versionCode = config("PUREPLAY_CODE", "10200").toInt()
+        versionName = config("PUREPLAY_VERSION", "1.2.0")
         buildConfigField("String", "UPDATE_URL", literal(config("PUREPLAY_UPDATE_URL")))
         buildConfigField("String", "YOUTUBE_KEY", literal(config("YOUTUBE_API_KEY")))
     }
@@ -46,6 +46,7 @@ android {
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -53,6 +54,7 @@ android {
 }
 kotlin { compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
 dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     implementation(project(":core:auth"))
     implementation(project(":core:engine"))
     implementation(project(":core:player"))

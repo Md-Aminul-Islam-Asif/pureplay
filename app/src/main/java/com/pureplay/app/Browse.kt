@@ -74,13 +74,19 @@ fun Browse(lib: Library, selection: Selection, change: (Selection) -> Unit, sett
                 val item = feed[i]
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
                     if (pager.settledPage == i) {
-                        LaunchedEffect(item.id) { lib.player?.pause() }
+                        LaunchedEffect(item.id,lib.player) {
+                            if (lib.player != null && lib.current?.id != item.id) {
+                                lib.open(item,feed,expand = false,asMusic = false)
+                            }
+                        }
                         Column {
-                            Box(Modifier.weight(1f).fillMaxWidth()) { Embed(lib,item) }
+                            Box(Modifier.weight(1f).fillMaxWidth()) { StreamSurface(lib,item) }
                             Row(Modifier.padding(14.dp),verticalAlignment = Alignment.CenterVertically) {
                                 Text(item.title,Modifier.weight(1f),color = Color.White,maxLines = 2,overflow = TextOverflow.Ellipsis)
                                 IconButton({ lib.favorite(item) }) { Icon(if(lib.saved.any { it.id == item.id }) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,"Save",tint = Color.White) }
-                                IconButton({ play(item) }) { Icon(Icons.Rounded.OpenInFull,"Details",tint = Color.White) }
+                                IconButton({ lib.expanded = true },enabled = lib.current?.id == item.id) {
+                                    Icon(Icons.Rounded.OpenInFull,"Details",tint = Color.White)
+                                }
                             }
                         }
                     } else Cover(item,Modifier.fillMaxSize())

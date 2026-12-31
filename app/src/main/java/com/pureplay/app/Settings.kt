@@ -60,7 +60,7 @@ fun Settings(lib: Library, dismiss: () -> Unit, connect: () -> Unit, check: () -
                         lib.persist()
                     })
                 }
-                Text("Filters known ad requests and skips detected ads when possible in the embedded player. Some in-stream ads may still play.",
+                Text("Native streams support background play. With ad blocking on, PurePlay asks before using the embedded player, which may show ads and pauses in the background.",
                     style = MaterialTheme.typography.bodySmall)
             }
             Heading("Appearance")
@@ -76,7 +76,7 @@ fun Settings(lib: Library, dismiss: () -> Unit, connect: () -> Unit, check: () -
             Heading("Playback & privacy")
             Text("Optional community lookups send the current YouTube video ID to SponsorBlock or Return YouTube Dislike. Counts are estimates.",
                 Modifier.padding(horizontal = 16.dp),style = MaterialTheme.typography.bodyMedium)
-            mapOf("incognito" to "Pause local history","pip" to "Picture-in-picture for personal videos",
+            mapOf("incognito" to "Pause local history","pip" to "Picture-in-picture for native video playback",
                 "sponsor" to "Skip sponsor segments","intro" to "Skip intros","outro" to "Skip outros",
                 "selfpromo" to "Skip self-promotion","dislikes" to "Show estimated dislikes").forEach { (name,title) ->
                 Row(Modifier.padding(horizontal = 16.dp),verticalAlignment = Alignment.CenterVertically) {

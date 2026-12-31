@@ -91,7 +91,7 @@ fun PurePlay(host: MainActivity, pip: Boolean, lib: Library = viewModel()) {
     fun back() {
         when {
             lib.fullscreen -> lib.fullscreen = false
-            lib.expanded -> if (lib.current?.youtube == true) lib.close() else lib.expanded = false
+            lib.expanded -> if (lib.canMinimize || selection.section == "Shorts") lib.expanded = false else lib.close()
             searching -> searching = false
             selection.parent != null -> selection = selection.copy(parent = null)
             selection.section in listOf("Likes","Playlists") -> selection = Selection("You",lib.music)
@@ -131,7 +131,7 @@ fun PurePlay(host: MainActivity, pip: Boolean, lib: Library = viewModel()) {
                     Box(Modifier.weight(1f)) {
                         Browse(lib,selection,::navigate,{ settings = true },{ importing = true })
                     }
-                    if (lib.current?.youtube == false) MiniPlayer(lib)
+                    if (selection.section != "Shorts" && lib.current != null && lib.canMinimize) MiniPlayer(lib)
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface,windowInsets = WindowInsets(0)) {
                         val tabs = if (lib.music) listOf("Home" to Icons.Rounded.Home,"Explore" to Icons.Rounded.Explore,
                             "You" to Icons.Rounded.LibraryMusic) else listOf("Home" to Icons.Rounded.Home,
