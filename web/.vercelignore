@@ -5,4 +5,4 @@ out
 .env*.local
 *.tsbuildinfo
 public/dist/PurePlay-*.apk
-!public/dist/PurePlay-v1.2.0-*.apk
+!public/dist/PurePlay-v1.5.0-*.apk

@@ -28,6 +28,9 @@ val Icons.Rounded.Explore: ImageVector get() = iconExplore
 private val iconFullscreen by lazy { glyph("Fullscreen","M3 3H10V5H5V10H3ZM21 3V10H19V5H14V3ZM3 21V14H5V19H10V21ZM21 21H14V19H19V14H21Z") }
 val Icons.Rounded.Fullscreen: ImageVector get() = iconFullscreen
 
+private val iconHistory by lazy { glyph("History","M12 2A10 10 0 1 0 12 22A10 10 0 1 0 12 2ZM12 4A8 8 0 1 1 12 20A8 8 0 1 1 12 4ZM11 6H13V11.5L17 14L16 15.6L11 12.5Z") }
+val Icons.Rounded.History: ImageVector get() = iconHistory
+
 private val iconGraphicEq by lazy { glyph("GraphicEq","M2 9H4V15H2ZM6.5 5H8.5V19H6.5ZM11 2H13V22H11ZM15.5 7H17.5V17H15.5ZM20 10H22V14H20Z") }
 val Icons.Rounded.GraphicEq: ImageVector get() = iconGraphicEq
 

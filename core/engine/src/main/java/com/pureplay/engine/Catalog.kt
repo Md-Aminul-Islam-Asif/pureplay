@@ -13,18 +13,20 @@ data class Entry(
     val kind: String = "video",
     val album: String = "",
     val offline: String = "",
-    val embeddable: Boolean = true
+    val embeddable: Boolean = true,
+    val musicTrack: Boolean = false
 ) {
     val youtube get() = kind == "video" || kind == "short"
-    val playable get() = kind != "channel" && kind != "playlist"
+    val musicCollection get() = kind in listOf("album","artist","musicPlaylist")
+    val playable get() = !musicCollection && kind != "channel" && kind != "playlist"
     fun json() = JSONObject().put("id", id).put("title", title).put("author", author)
         .put("image", image).put("duration", duration).put("description", description)
-        .put("kind", kind).put("album", album).put("offline", offline).put("embeddable",embeddable)
+        .put("kind", kind).put("album", album).put("offline", offline).put("embeddable",embeddable).put("musicTrack",musicTrack)
 
     companion object {
         fun parse(j: JSONObject) = Entry(j.getString("id"), j.getString("title"), j.optString("author"),
             j.optString("image"), j.optString("duration"), j.optString("description"), j.optString("kind","video"),
-            j.optString("album"), j.optString("offline"), j.optBoolean("embeddable",true))
+            j.optString("album"), j.optString("offline"), j.optBoolean("embeddable",true),j.optBoolean("musicTrack",false))
         fun video(id: String, title: String = "YouTube video", author: String = "YouTube", short: Boolean = false): Entry {
             require(Regex("[A-Za-z0-9_-]{11}").matches(id))
             return Entry(id, title, author, "https://i.ytimg.com/vi/$id/hqdefault.jpg", kind = if (short) "short" else "video")
@@ -33,9 +35,11 @@ data class Entry(
 }
 
 data class Selection(val section: String = "Home", val music: Boolean = false,
-    val category: String = "All", val query: String = "", val parent: Entry? = null, val filter: SearchFilter = SearchFilter.ALL)
+    val category: String = "All", val query: String = "", val parent: Entry? = null, val filter: SearchFilter = SearchFilter.ALL,
+    val musicFilter: MusicFilter = MusicFilter.ALL)
 data class Segment(val start: Double, val end: Double, val category: String)
-data class Comment(val author: String, val body: String)
+data class Comment(val author: String, val body: String, val avatar: String = "", val date: String = "",
+                   val likes: Int = -1, val id: String = "")
 data class Chapter(val seconds: Int, val title: String)
 
 interface Catalog {

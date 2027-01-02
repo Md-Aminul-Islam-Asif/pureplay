@@ -44,38 +44,79 @@ class YouTube(private val key: String, private val bearer: String?, private val 
         }
     }
 
-    private fun listings(query: String, music: Boolean, filter: SearchFilter, selection: Selection? = null): List<Entry> {
+    private fun listings(query: String, music: Boolean, filter: SearchFilter, shorts: Boolean = false): FeedPage {
         val url = youtubePage(query,music,filter).replaceFirst("https://m.youtube.com/", "https://www.youtube.com/")
-        val page = GuestSearch.page(get(url,emptyMap()),filter)
-        if (selection != null && page.next != null) synchronized(cache) { continuations[selection] = page }
-        return page.entries
+        val route = if (url.contains("/results?")) "search" else "browse"
+        return guestPage(GuestSearch.page(get(url,emptyMap()),filter),route,filter,shorts)
     }
 
-    private val continuations = object : LinkedHashMap<Selection,GuestPage>() {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Selection,GuestPage>) = size > 12
-    }
-    fun hasMore(selection: Selection) = synchronized(cache) { selection in continuations }
-
-    suspend fun more(selection: Selection): List<Entry> = withContext(Dispatchers.IO) {
-        val page = synchronized(cache) { continuations[selection] } ?: return@withContext browse(selection)
-        val client = JSONObject().put("clientName",page.client).put("clientVersion",page.version)
-        val origin = if (page.client == "MWEB") "https://m.youtube.com" else "https://www.youtube.com"
-        val payload = JSONObject().put("context",JSONObject().put("client",client)).put("continuation",page.next)
-        val request = Request.Builder().url("$origin/youtubei/v1/search?prettyPrint=false")
-            .header("Origin",origin)
-            .post(payload.toString().toRequestBody("application/json".toMediaType())).build()
-        val next = http.newCall(request).execute().use {
-            if (!it.isSuccessful) throw IOException("Couldn’t load more results.")
-            GuestSearch.continuation(JSONObject(it.body?.string().orEmpty()),selection.filter,page.version)
+    private fun guestPage(page: GuestPage, route: String, filter: SearchFilter, shorts: Boolean): FeedPage {
+        val entries = if (shorts) page.entries.filter { it.kind == "short" } else page.entries
+        if (page.next == null) return FeedPage(entries)
+        val token = page.next
+        val version = page.version
+        val client = page.client
+        return FeedPage(entries) {
+            val context = JSONObject().put("clientName",client).put("clientVersion",version)
+            val origin = if (client == "MWEB") "https://m.youtube.com" else "https://www.youtube.com"
+            val payload = JSONObject().put("context",JSONObject().put("client",context)).put("continuation",token)
+            val request = Request.Builder().url("$origin/youtubei/v1/$route?prettyPrint=false")
+                .header("Origin",origin).header("Referer","$origin/")
+                .post(payload.toString().toRequestBody("application/json".toMediaType())).build()
+            val next = http.newCall(request).execute().use {
+                if (!it.isSuccessful) throw IOException("Couldn’t load more results.")
+                GuestSearch.continuation(JSONObject(it.body?.string().orEmpty()),filter,version)
+            }
+            guestPage(next.copy(client = client, next = next.next?.takeUnless { it == token }),route,filter,shorts)
         }
+    }
+
+    private fun apiPage(resource: String, params: Map<String,String>, token: String? = null,
+                        convert: (List<JSONObject>) -> List<Entry>): FeedPage {
+        val query = mutableMapOf("part" to "snippet","maxResults" to "50")
+        query.putAll(params)
+        if (token != null) query["pageToken"] = token
+        val response = JSONObject(get("https://www.googleapis.com/youtube/v3/$resource",query,true))
+        val rows = response.getJSONArray("items")
+        val entries = convert(List(rows.length()) { rows.getJSONObject(it) }).distinctBy { it.id }
+        val next = response.optString("nextPageToken")
+        if (next.isBlank() || next == token) return FeedPage(entries)
+        return FeedPage(entries) { apiPage(resource,params,next,convert) }
+    }
+
+    private val topics = listOf("trending videos","science and technology","travel documentary",
+        "sports highlights","gaming","food and cooking","wildlife","new inventions")
+
+    private fun discovery(index: Int): FeedPage {
+        val page = listings(topics[index],false,SearchFilter.ALL)
+        return if (index == topics.lastIndex) page else FeedPage(page.entries) { discovery(index+1) }
+    }
+
+    private suspend fun home(): FeedPage = coroutineScope {
+        val public = async { runCatching { listings("",false,SearchFilter.ALL) }.getOrNull() }
+        val popular = async { runCatching { listings(topics.first(),false,SearchFilter.ALL) }.getOrNull() }
+        val featured = async { runCatching { listings(topics[1],false,SearchFilter.ALL) }.getOrNull() }
+        val main = public.await()
+        val extra = popular.await()
+        val highlights = featured.await()
         ensureActive()
-        synchronized(cache) {
-            if (continuations[selection] !== page) return@synchronized cache[selection]?.second ?: page.entries
-            val entries = (page.entries + next.entries).distinctBy { it.id }
-            if (next.next == null || next.next == page.next || next.entries.isEmpty()) continuations.remove(selection)
-            else continuations[selection] = next.copy(entries = entries,client = page.client)
-            cache[selection] = android.os.SystemClock.elapsedRealtime() to entries
-            entries
+        val first = (main?.entries.orEmpty() + extra?.entries.orEmpty() + highlights?.entries.orEmpty()).distinctBy { it.id }
+        val initial = first.ifEmpty { feeds(false,false,"All") }
+        FeedPage(initial,main?.next ?: { discovery(2) })
+    }
+
+    private suspend fun musicHome(): FeedPage = coroutineScope {
+        val releases = async { runCatching { musicCatalog.load("","FEmusic_explore") }.getOrNull() }
+        val home = runCatching { musicCatalog.load("") }.getOrNull()
+        val songs = releases.await()
+        ensureActive()
+        val entries = (songs?.entries.orEmpty() + home?.entries.orEmpty()).distinctBy { it.id }
+        FeedPage(entries) {
+            val charts = runCatching { musicCatalog.load("","FEmusic_charts") }.getOrNull()
+            val moreSongs = runCatching { musicCatalog.load("new releases",filter = MusicFilter.SONGS) }.getOrNull()
+            if (charts == null && moreSongs == null) throw IOException("Couldn’t load Music recommendations.")
+            val more = (charts?.entries.orEmpty() + moreSongs?.entries.orEmpty()).distinctBy { it.id }
+            FeedPage(more,moreSongs?.next ?: charts?.next ?: home?.next)
         }
     }
 
@@ -132,62 +173,92 @@ class YouTube(private val key: String, private val bearer: String?, private val 
         return ids.mapNotNull { byId[it] }
     }
 
-    // Per-session bounded memory cache. Returning from a watch page must not repeat a search.
-    private val cache = object : LinkedHashMap<Selection, Pair<Long,List<Entry>>>() {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Selection,Pair<Long,List<Entry>>>) = size > 12
+    private val cache = object : LinkedHashMap<Selection, Pair<Long,FeedPage>>(16,0.75f,true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Selection,Pair<Long,FeedPage>>) = size > 12
     }
 
-    override suspend fun browse(selection: Selection): List<Entry> {
+    fun hasMore(selection: Selection) = synchronized(cache) { cache[selection]?.second?.next != null }
+
+    override suspend fun browse(selection: Selection): List<Entry> = withContext(Dispatchers.IO) {
         val hit = synchronized(cache) { cache[selection] }
-        if (hit != null && android.os.SystemClock.elapsedRealtime() - hit.first < 180_000) return hit.second
-        synchronized(cache) { continuations.remove(selection) }
-        val result = load(selection)
-        if (result.isNotEmpty()) synchronized(cache) {
-            cache[selection] = android.os.SystemClock.elapsedRealtime() to result
+        if (hit != null && android.os.SystemClock.elapsedRealtime() - hit.first < 180_000) {
+            return@withContext hit.second.entries
         }
-        return result
+        val page = load(selection)
+        ensureActive()
+        synchronized(cache) {
+            if (page.entries.isNotEmpty()) cache[selection] = android.os.SystemClock.elapsedRealtime() to page
+            else cache.remove(selection)
+        }
+        page.entries
     }
 
-    private suspend fun load(selection: Selection): List<Entry> = withContext(Dispatchers.IO) {
+    suspend fun more(selection: Selection): List<Entry> = withContext(Dispatchers.IO) {
+        val page = synchronized(cache) { cache[selection]?.second } ?: return@withContext browse(selection)
+        val advanced = page.advance()
+        ensureActive()
+        synchronized(cache) {
+            if (cache[selection]?.second === page) cache[selection] = android.os.SystemClock.elapsedRealtime() to advanced
+            cache[selection]?.second?.entries ?: advanced.entries
+        }
+    }
+
+    private suspend fun load(selection: Selection): FeedPage = coroutineScope {
         val (section, music, category, query, parent) = selection
+        if (parent?.musicCollection == true) return@coroutineScope musicCatalog.load("",parent.id)
+        if (parent?.kind == "channel") {
+            val channel = runCatching { ExtractorSource.channelVideos(parent.id) }.getOrNull()
+            ensureActive()
+            if (channel != null && channel.entries.isNotEmpty()) return@coroutineScope channel
+            if (!configured) return@coroutineScope listings("https://www.youtube.com/channel/${parent.id}/videos",false,SearchFilter.ALL)
+        }
         linkId(query)?.let { id ->
             val short = query.contains("/shorts/")
             val result = if (!configured) emptyList() else try {
                 videos(listOf(id), if (short) "short" else "video")
             } catch (_: IOException) { emptyList() }
-            return@withContext result.ifEmpty { listOf(Entry.video(id, short = short)) }
+            return@coroutineScope FeedPage(result.ifEmpty { listOf(Entry.video(id, short = short)) })
         }
-        if (selection.needsWebSearch()) return@withContext listings(query,false,SearchFilter.ALL)
+        if (selection.needsWebSearch()) return@coroutineScope listings(query,false,SearchFilter.ALL)
         if (music && section == "Home" && parent == null && selection.filter == SearchFilter.ALL) {
-            val tracks = try {
-                musicCatalog.load(query.ifBlank { category.takeUnless { it == "All" }.orEmpty() })
-            } catch (_: Exception) {
-                ensureActive()
-                emptyList()
+            if (selection.musicFilter != MusicFilter.ALL) {
+                return@coroutineScope musicCatalog.load(query,filter = selection.musicFilter)
             }
-            if (tracks.isNotEmpty()) return@withContext tracks
+            val tracks = runCatching {
+                when {
+                    query.isNotBlank() -> musicCatalog.search(query)
+                    category == "Charts" -> musicCatalog.load("","FEmusic_charts")
+                    category == "New releases" -> musicCatalog.load("","FEmusic_explore")
+                    category == "All" -> musicHome()
+                    else -> musicCatalog.search(category)
+                }
+            }.getOrNull()
+            ensureActive()
+            if (tracks != null && tracks.entries.isNotEmpty()) return@coroutineScope tracks
         }
         when {
-            parent?.kind == "playlist" -> videos(items("playlistItems", "playlistId" to parent.id)
-                .map { entry(it).id }, "video")
-            section == "Subscriptions" -> items("subscriptions", "mine" to "true", "order" to "alphabetical").map { entry(it,"channel") }
-            section == "Playlists" -> items("playlists", "mine" to "true").map { entry(it,"playlist") }
-            section == "Likes" -> items("videos", "myRating" to "like", "part" to "snippet,contentDetails,status").map { entry(it) }
-            !configured && query.isNotBlank() -> listings(query,music,selection.filter,selection)
-            !configured -> {
-                val shorts = section == "Shorts"
-                val results = try {
-                    when {
-                        shorts -> listings("#shorts",false,SearchFilter.ALL).filter { it.kind == "short" }
-                        music -> listings("new releases",true,SearchFilter.ALL)
-                        else -> listings("",false,SearchFilter.ALL)
-                    }
-                } catch (_: Exception) {
-                    ensureActive()
-                    emptyList()
-                }
-                results.ifEmpty { feeds(music,shorts,category) }
+            parent?.kind == "playlist" -> apiPage("playlistItems",mapOf("playlistId" to parent.id)) { rows ->
+                videos(rows.map { entry(it).id }, "video")
             }
+            section == "Subscriptions" -> apiPage("subscriptions",mapOf("mine" to "true","order" to "alphabetical")) { rows ->
+                rows.map { entry(it,"channel") }
+            }
+            section == "Playlists" -> apiPage("playlists",mapOf("mine" to "true")) { rows -> rows.map { entry(it,"playlist") } }
+            section == "Likes" -> apiPage("videos",mapOf("myRating" to "like","part" to "snippet,contentDetails,status")) { rows ->
+                rows.map { entry(it) }
+            }
+            !configured && query.isNotBlank() -> listings(query,music,selection.filter)
+            !configured && section == "Shorts" -> {
+                val shorts = runCatching { listings("#shorts",false,SearchFilter.ALL,true) }.getOrNull()
+                ensureActive()
+                if (shorts != null && shorts.entries.isNotEmpty()) shorts else FeedPage(feeds(false,true,category))
+            }
+            !configured && music -> {
+                val songs = runCatching { listings("new releases",true,SearchFilter.ALL) }.getOrNull()
+                ensureActive()
+                if (songs != null && songs.entries.isNotEmpty()) songs else FeedPage(feeds(true,false,category))
+            }
+            !configured -> home()
             query.isNotBlank() || parent != null || section == "Shorts" || category !in categories -> {
                 val search = selection.searchParameters().toMutableMap()
                 if (parent != null) {
@@ -198,15 +269,17 @@ class YouTube(private val key: String, private val bearer: String?, private val 
                     search["q"] = "#shorts"
                     search["videoDuration"] = "short"
                 }
-                videos(items("search", *search.toList().toTypedArray()).map { entry(it).id },
-                    if (section == "Shorts" || selection.filter == SearchFilter.SHORTS) "short" else "video")
+                apiPage("search",search) { rows ->
+                    videos(rows.map { entry(it).id },
+                        if (section == "Shorts" || selection.filter == SearchFilter.SHORTS) "short" else "video")
+                }
             }
             else -> {
                 val options = mutableMapOf("chart" to "mostPopular", "part" to "snippet,contentDetails,status",
                     "regionCode" to (Locale.getDefault().country.takeIf { it.length == 2 } ?: "US"))
                 if (music) options["videoCategoryId"] = "10"
                 else categories[category]?.takeIf { it.isNotEmpty() }?.let { options["videoCategoryId"] = it }
-                val trending = items("videos", *options.toList().toTypedArray()).map { entry(it) }
+                val trending = apiPage("videos",options) { rows -> rows.map { entry(it) } }
                 if (connected && category == "All") {
                     val personal = runCatching {
                         if (music) items("videos", "myRating" to "like", "part" to "snippet,contentDetails,status")
@@ -222,10 +295,10 @@ class YouTube(private val key: String, private val bearer: String?, private val 
                             videos(recent, "video")
                         }
                     }.getOrDefault(emptyList())
-                    personal + trending
+                    trending.copy(entries = (personal + trending.entries).distinctBy { it.id })
                 } else trending
             }
-        }.distinctBy { it.id }
+        }
     }
 
     private suspend fun feeds(music: Boolean, shorts: Boolean, category: String): List<Entry> = coroutineScope {

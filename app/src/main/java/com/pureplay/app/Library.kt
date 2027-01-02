@@ -40,6 +40,17 @@ class Library(private val app: Application) : AndroidViewModel(app) {
     var endpoint by mutableStateOf(prefs.getString("endpoint",BuildConfig.UPDATE_URL)!!)
     var music by mutableStateOf(prefs.getBoolean("music",false))
     var history by mutableStateOf(read("history"))
+    var searches by mutableStateOf(runCatching {
+        val entries = JSONArray(prefs.getString("searches","[]"))
+        List(entries.length()) { entries.getString(it) }
+    }.getOrDefault(emptyList()))
+        private set
+    var followed by mutableStateOf(read("followed"))
+        private set
+    var liked by mutableStateOf(read("liked"))
+        private set
+    var disliked by mutableStateOf(read("disliked"))
+        private set
     var saved by mutableStateOf(read("saved"))
     var files by mutableStateOf(read("files"))
     var current by mutableStateOf<Entry?>(null)
@@ -61,6 +72,10 @@ class Library(private val app: Application) : AndroidViewModel(app) {
     private var buffering: Job? = null
     private var sponsorJob: Job? = null
     private var usingExtractor = false
+    private var retryCount = 0
+    private var resumeMs = 0L
+    var retrying by mutableIntStateOf(0)
+        private set
     val canMinimize get() = playback == Playback.STREAM || playback == Playback.LOCAL
     var authWanted get() = prefs.getBoolean("connected",false)
         set(value) { prefs.edit().putBoolean("connected",value).apply() }
@@ -74,13 +89,20 @@ class Library(private val app: Application) : AndroidViewModel(app) {
                     override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
                     override fun onPlayerError(error: PlaybackException) {
                         if (playback == Playback.STREAM) {
-                            retryStream()
+                            retryStream(p.currentPosition)
                             return
                         }
                         message = "Couldn’t play this file. Check the link, format or access permission."
                     }
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         if (playback != Playback.STREAM) return
+                        if (playbackState == Player.STATE_BUFFERING) {
+                            buffering?.cancel()
+                            buffering = viewModelScope.launch {
+                                delay(15000)
+                                if (p.playWhenReady && p.playbackState == Player.STATE_BUFFERING) retryStream(p.currentPosition)
+                            }
+                        }
                         if (playbackState == Player.STATE_READY) {
                             buffering?.cancel()
                             prepareNext(p)
@@ -99,6 +121,8 @@ class Library(private val app: Application) : AndroidViewModel(app) {
                         current = next
                         record(next)
                         if (next.youtube) {
+                            retryCount = 0
+                            resumeMs = 0L
                             prefetch?.cancel()
                             prefetch = null
                             streamAudio = item.mediaMetadata.extras?.getBoolean("audio") == true
@@ -153,10 +177,40 @@ class Library(private val app: Application) : AndroidViewModel(app) {
         prefs.edit().putString(name, JSONArray(list.map { it.json() }).toString()).apply()
         return list
     }
+    fun follow(channel: Entry) {
+        val removing = followed.any { it.id == channel.id }
+        followed = save("followed", if (removing) followed.filterNot { it.id == channel.id } else listOf(channel) + followed)
+        message = if (removing) "Unsubscribed in PurePlay" else "Subscribed on this device in PurePlay"
+    }
+    fun react(item: Entry, positive: Boolean) {
+        val remove = (if (positive) liked else disliked).any { it.id == item.id }
+        fun updated(list: List<Entry>, add: Boolean) = if (add && !remove) listOf(item) + list
+            else list.filterNot { it.id == item.id }
+        liked = save("liked",updated(liked,positive))
+        disliked = save("disliked",updated(disliked,!positive))
+        message = when {
+            remove -> "Reaction removed in PurePlay"
+            positive -> "Added to Liked on this device"
+            else -> "Disliked on this device"
+        }
+    }
     fun favorite(item: Entry) {
         saved = save("saved", if (saved.any { it.id == item.id }) saved.filterNot { it.id == item.id } else listOf(item) + saved)
     }
-    fun clearHistory() { history = save("history", emptyList()) }
+    private fun updateSearches(values: List<String>) {
+        searches = values
+        prefs.edit().putString("searches",JSONArray(values).toString()).apply()
+    }
+    fun rememberSearch(query: String) {
+        if ("incognito" !in filters && canSuggest(query)) {
+            updateSearches((listOf(query) + searches).distinctBy { it.lowercase() }.take(20))
+        }
+    }
+    fun removeSearch(query: String) = updateSearches(searches - query)
+    fun clearHistory() {
+        history = save("history", emptyList())
+        updateSearches(emptyList())
+    }
     private fun record(item: Entry) {
         if ("incognito" !in filters)
             history = save("history",(listOf(item) + history).distinctBy { it.id }.take(80))
@@ -171,13 +225,21 @@ class Library(private val app: Application) : AndroidViewModel(app) {
         playback = Playback.LOCAL
     }
 
-    private fun retryStream() {
+    private fun retryStream(position: Long = 0L) {
         val item = current ?: return
-        val retry = usingExtractor
+        if (position > 0) resumeMs = position
+        val tryExtractor = !usingExtractor || retryCount > 0
         cancelStream()
         player?.stop()
         player?.clearMediaItems()
-        if (retry) startStream(item,false) else streamUnavailable()
+        val wait = retryDelay(++retryCount)
+        if (wait == null) {
+            retrying = 0
+            if ("allowGuestAds" in filters) playback = Playback.EMBED else streamUnavailable()
+        } else {
+            retrying = retryCount
+            startStream(item,tryExtractor,wait)
+        }
     }
 
     private fun streamUnavailable() {
@@ -187,40 +249,44 @@ class Library(private val app: Application) : AndroidViewModel(app) {
 
     fun retryNative() {
         val item = current ?: return
-        if (playback == Playback.UNAVAILABLE) startStream(item,true)
+        if (playback == Playback.UNAVAILABLE) {
+            retryCount = 0
+            startStream(item,true)
+        }
     }
 
     fun allowEmbeddedPlayback() {
         if (playback == Playback.UNAVAILABLE && current?.embeddable == true) playback = Playback.EMBED
     }
 
-    private fun startStream(item: Entry, extractor: Boolean) {
-        val controller = player
-        if (controller == null) {
-            streamUnavailable()
-            return
-        }
+    private fun startStream(item: Entry, extractor: Boolean, wait: Long = 0L) {
         playback = Playback.LOADING
         resolving = viewModelScope.launch {
+            yield()
+            if (wait > 0) delay(wait)
+            val controller = player
+            if (controller == null) {
+                retryStream()
+                return@launch
+            }
             val extracted = if (extractor) catalog.extractedSource(item.id,musicQueue) else null
             val video = extracted ?: catalog.publicSource(item.id,musicQueue)
             ensureActive()
             if (video == null) {
-                if ("allowGuestAds" in filters) playback = Playback.EMBED else streamUnavailable()
+                usingExtractor = false
+                retryStream()
                 return@launch
             }
+            retrying = 0
             usingExtractor = extracted != null
             streamAudio = video.audioOnly
             val media = streamItem(item,video,usingExtractor)
             playback = Playback.STREAM
-            controller.setMediaItem(media)
+            if (resumeMs > 0 && item.duration != "LIVE") controller.setMediaItem(media,resumeMs)
+            else controller.setMediaItem(media)
             controller.prepare()
             controller.play()
             watchSegments(item,controller)
-            buffering = viewModelScope.launch {
-                delay(10000)
-                if (controller.playbackState == Player.STATE_BUFFERING && controller.currentPosition == 0L) retryStream()
-            }
         }
     }
 
@@ -283,8 +349,13 @@ class Library(private val app: Application) : AndroidViewModel(app) {
         if (!item.youtube && p == null) { message = "Player is still connecting. Try again."; return }
         cancelStream()
         musicQueue = asMusic
+        retryCount = 0
+        retrying = 0
+        resumeMs = 0L
+        usingExtractor = false
         queue = (all + item).filter { it.playable && it.youtube == item.youtube }.distinctBy { it.id }
-        current = item
+            .map { if (asMusic && it.youtube) it.copy(musicTrack = true) else it }
+        current = if (asMusic && item.youtube) item.copy(musicTrack = true) else item
         expanded = expand
         if (item.youtube) {
             p?.stop()
@@ -301,7 +372,7 @@ class Library(private val app: Application) : AndroidViewModel(app) {
             p.prepare()
             p.play()
         }
-        record(item)
+        record(current ?: item)
     }
 
     fun close() {

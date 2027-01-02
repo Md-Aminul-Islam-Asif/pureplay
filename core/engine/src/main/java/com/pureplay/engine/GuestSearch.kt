@@ -69,6 +69,8 @@ internal object GuestSearch {
     fun continuation(response: JSONObject, filter: SearchFilter, version: String): GuestPage {
         val commands = response.optJSONArray("onResponseReceivedCommands")
             ?: response.optJSONArray("onResponseReceivedActions")
+            ?: response.optJSONArray("onResponseReceivedEndpoints")
+            ?: response.optJSONObject("continuationContents")
         return read(commands,filter,version)
     }
 
@@ -95,7 +97,8 @@ internal object GuestSearch {
     private val containers = listOf("sectionListRenderer","contents","itemSectionRenderer","shelfRenderer",
         "content","verticalListRenderer","horizontalListRenderer","reelShelfRenderer","items","richItemRenderer",
         "richGridRenderer","gridRenderer","tabs","tabRenderer","playlistVideoListRenderer","richSectionRenderer","richShelfRenderer",
-        "appendContinuationItemsAction","continuationItems")
+        "appendContinuationItemsAction","continuationItems","reloadContinuationItemsCommand",
+        "sectionListContinuation","richGridContinuation","playlistVideoListContinuation")
 
     private fun JSONObject.obj(vararg path: String): JSONObject? {
         var current = this

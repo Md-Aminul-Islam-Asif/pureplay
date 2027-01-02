@@ -26,25 +26,30 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.graphics.Brush
 
 @Composable
-fun Browse(lib: Library, selection: Selection, change: (Selection) -> Unit, settings: () -> Unit, add: () -> Unit) {
+fun Browse(lib: Library, selection: Selection, listState: LazyListState, change: (Selection) -> Unit, settings: () -> Unit, add: () -> Unit) {
     val (section,music,category,query,parent) = selection
     val catalog = lib.catalog
     var retry by remember { mutableIntStateOf(0) }
     val accountOnly = section in listOf("Likes","Playlists","Subscriptions")
-    val unlocked = !accountOnly || catalog.connected
-    var feed by remember(selection,catalog) { mutableStateOf(listOf<Entry>()) }
+    val unlocked = !accountOnly || catalog.connected || section == "Subscriptions"
+    var remote by remember(selection,catalog) { mutableStateOf(listOf<Entry>()) }
+    val feed = if (section == "Subscriptions") (lib.followed + remote).distinctBy { it.id } else remote
     var loading by remember(selection,catalog) { mutableStateOf(true) }
     var issue by remember(selection,catalog) { mutableStateOf<String?>(null) }
     var loadingMore by remember(selection,catalog) { mutableStateOf(false) }
     var hasMore by remember(selection,catalog) { mutableStateOf(false) }
+    var pageFailed by remember(selection,catalog) { mutableStateOf(false) }
+    fun requestMore() {
+        if (hasMore && !loadingMore && !pageFailed) loadingMore = true
+    }
     LaunchedEffect(selection,catalog,loadingMore) {
         if (loadingMore) {
             try {
-                feed = catalog.more(selection)
+                remote = catalog.more(selection)
                 hasMore = catalog.hasMore(selection)
             } catch (e: Exception) {
                 ensureActive()
-                lib.message = "Couldn’t load more results. Try again."
+                pageFailed = true
             } finally { loadingMore = false }
         }
     }
@@ -53,7 +58,7 @@ fun Browse(lib: Library, selection: Selection, change: (Selection) -> Unit, sett
             loading = true
             issue = null
             try {
-                feed = catalog.browse(selection)
+                remote = if (section == "Subscriptions" && !catalog.connected) emptyList() else catalog.browse(selection)
                 hasMore = catalog.hasMore(selection)
             }
             catch (e: Exception) { ensureActive(); issue = e.message ?: "Couldn’t connect" }
@@ -68,8 +73,14 @@ fun Browse(lib: Library, selection: Selection, change: (Selection) -> Unit, sett
         section == "You" -> DeviceLibrary(lib,change,settings,add)
         section == "Explore" -> Explore(lib,change,add)
         !unlocked -> Empty(Icons.Rounded.AccountCircle,"Your $section","Connect your YouTube account to see this list.","Open settings",settings)
+        loading && feed.isEmpty() -> Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
         section == "Shorts" && feed.isNotEmpty() -> {
             val pager = rememberPagerState { feed.size }
+            LaunchedEffect(pager.settledPage,feed.size,hasMore) {
+                if (pager.settledPage >= feed.size - 3) requestMore()
+            }
             VerticalPager(pager,key = { feed[it].id }) { i ->
                 val item = feed[i]
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -81,6 +92,7 @@ fun Browse(lib: Library, selection: Selection, change: (Selection) -> Unit, sett
                         }
                         Column {
                             Box(Modifier.weight(1f).fillMaxWidth()) { StreamSurface(lib,item) }
+                            if (pageFailed) TextButton({ pageFailed = false; requestMore() }) { Text("Retry loading Shorts") }
                             Row(Modifier.padding(14.dp),verticalAlignment = Alignment.CenterVertically) {
                                 Text(item.title,Modifier.weight(1f),color = Color.White,maxLines = 2,overflow = TextOverflow.Ellipsis)
                                 IconButton({ lib.favorite(item) }) { Icon(if(lib.saved.any { it.id == item.id }) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,"Save",tint = Color.White) }
@@ -94,13 +106,28 @@ fun Browse(lib: Library, selection: Selection, change: (Selection) -> Unit, sett
             }
         }
         else -> key(selection) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 14.dp)) {
+            val isHome = section == "Home" && query.isEmpty() && parent == null
+            val picks = remember(feed,lib.history,lib.saved,lib.filters) {
+                if (isHome && !music) recommendations(feed,if ("incognito" in lib.filters) emptyList() else lib.history,lib.saved)
+                else emptyList()
+            }
+            val visible = remember(feed,picks) { feed.filterNot { it in picks } }
+            val nearEnd by remember(listState) { derivedStateOf {
+                val layout = listState.layoutInfo
+                val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+                last >= 0 && last >= layout.totalItemsCount - 5
+            } }
+            LaunchedEffect(nearEnd,feed.size,hasMore) {
+                if (nearEnd) requestMore()
+            }
+            LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 14.dp)) {
                 if (section == "Home" && parent == null && query.isEmpty()) {
                     item {
-                        val categories = if (music) listOf("All","Chill","Workout","Focus","Indie","Jazz")
+                        val categories = if (music) listOf("All","New releases","Charts","Chill","Workout","Focus","Indie","Jazz")
                             else YouTube.categories.keys.toList() + listOf("Live","News","Technology","Travel","Learning")
                         Options(categories,category) { choice ->
                             when {
+                                music -> change(selection.copy(category = choice))
                                 choice == "Live" -> change(selection.copy(query = "live",filter = SearchFilter.LIVE))
                                 choice != "All" && (!catalog.configured || choice !in YouTube.categories) ->
                                     change(selection.copy(query = choice))
@@ -108,7 +135,11 @@ fun Browse(lib: Library, selection: Selection, change: (Selection) -> Unit, sett
                             }
                         }
                     }
-                    val recent = lib.history.filter { if(music) it.kind == "audio" || it.youtube else it.kind != "audio" }
+                    if (picks.isNotEmpty()) item {
+                        Heading("Recommended for you")
+                        Shelf(picks) { lib.open(it,feed) }
+                    }
+                    val recent = lib.history.filter { if(music) it.kind == "audio" || it.musicTrack else it.kind != "audio" && !it.musicTrack }
                     if (recent.isNotEmpty()) item {
                         Heading(if (music) "Listen again" else "Recently played")
                         Shelf(recent.take(10)) { lib.open(it,recent) }
@@ -119,28 +150,47 @@ fun Browse(lib: Library, selection: Selection, change: (Selection) -> Unit, sett
                         items(tracks.take(5),key = { "local-"+it.id }) { track -> SmallRow(track) { lib.open(track,tracks) } }
                     }
                 }
-                if (parent != null) item { Heading(parent.title) }
+                if (parent != null) item {
+                    Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { Heading(parent.title) }
+                        if (parent.kind == "channel") Subscribe(lib,parent,Modifier.padding(end = 12.dp))
+                        if (parent.musicCollection) TextButton({ lib.favorite(parent) }) {
+                            Text(if (lib.saved.any { it.id == parent.id }) "Remove from library" else "Save to library")
+                        }
+                    }
+                }
                 if (query.isNotBlank() && linkId(query) == null) item {
-                    Options(SearchFilter.entries.map { it.label },selection.filter.label) { choice ->
+                    if (music) Options(MusicFilter.entries.map { it.label },selection.musicFilter.label) { choice ->
+                        change(selection.copy(musicFilter = MusicFilter.entries.first { it.label == choice }))
+                    } else Options(SearchFilter.entries.map { it.label },selection.filter.label) { choice ->
                         change(selection.copy(filter = SearchFilter.entries.first { it.label == choice }))
                     }
                 }
                 when {
-                    loading -> item { Box(Modifier.fillMaxWidth().padding(48.dp),contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
-                    issue != null || feed.isEmpty() -> item {
+                    section == "Subscriptions" && !catalog.connected && feed.isEmpty() -> item {
+                        Empty(Icons.Rounded.Subscriptions,"Your subscriptions","Subscribe below a video to follow its channel on this device.","Browse videos") { change(Selection()) }
+                    }
+                    feed.isEmpty() -> item {
                         Empty(Icons.Rounded.PlayCircle,"Nothing to show",issue ?: "Try another search or filter.",
                             "Try again") {
                             retry++
                         }
                     }
                     else -> {
-                        items(feed,key = { it.id },contentType = { it.kind }) { item ->
-                            if (music || !item.playable) SmallRow(item) { play(item) } else VideoCard(item) { play(item) }
+                        items(visible,key = { it.id },contentType = { it.kind }) { item ->
+                            if (music) SmallRow(item,extra = {
+                                val saved = lib.saved.any { it.id == item.id }
+                                IconButton({ lib.favorite(if (item.youtube) item.copy(musicTrack = true) else item) }) {
+                                    Icon(if (saved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                        if (saved) "Remove from library" else "Save to library")
+                                }
+                            }) { play(item) }
+                            else if (!item.playable) SmallRow(item) { play(item) } else VideoCard(item) { play(item) }
                         }
                         if (hasMore) item {
                             Box(Modifier.fillMaxWidth().padding(12.dp),contentAlignment = Alignment.Center) {
                                 if (loadingMore) CircularProgressIndicator()
-                                else FilledTonalButton({ loadingMore = true }) { Text("Load more results") }
+                                else if (pageFailed) FilledTonalButton({ pageFailed = false; requestMore() }) { Text("Retry loading more") }
                             }
                         }
                     }
@@ -207,17 +257,23 @@ fun Shelf(items: List<Entry>, click: (Entry) -> Unit) {
 
 @Composable
 fun DeviceLibrary(lib: Library, change: (Selection) -> Unit, settings: () -> Unit, add: () -> Unit) {
-    var tab by remember { mutableStateOf("Files") }
+    val music = lib.music
+    var tab by remember(music) { mutableStateOf(if (music) "Songs" else "Files") }
     val list = when (tab) {
+        "Songs" -> (lib.saved.filter { it.musicTrack } + lib.files.filter { it.kind == "audio" }).distinctBy { it.id }
+        "Albums" -> lib.saved.filter { it.kind == "album" }
+        "Artists" -> lib.saved.filter { it.kind == "artist" }
+        "Playlists" -> lib.saved.filter { it.kind == "musicPlaylist" }
         "History" -> lib.history
-        "Saved" -> lib.saved
+        "Liked" -> lib.liked
+        "Saved" -> lib.saved.filter { music || !it.musicCollection }
         "Downloads" -> lib.files.filter { it.offline.isNotBlank() }
         else -> lib.files
     }
     var removing by remember { mutableStateOf<Entry?>(null) }
     LazyColumn(Modifier.fillMaxSize()) {
         item {
-            Heading(if (lib.catalog.connected) "Your library" else "Guest library")
+            Heading(if (music) "Music library" else if (lib.catalog.connected) "Your library" else "Guest library")
             Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (lib.catalog.connected) {
                     listOf("Likes","Playlists").forEach { section ->
@@ -225,19 +281,28 @@ fun DeviceLibrary(lib: Library, change: (Selection) -> Unit, settings: () -> Uni
                     }
                 } else OutlinedButton(settings) { Text("Connect Google") }
             }
-            Options(listOf("Files","Saved","History","Downloads"),tab) { tab = it }
+            val tabs = if (music) listOf("Songs","Albums","Artists","Playlists","Saved","History","Downloads","Files")
+                else listOf("Files","Saved","Liked","History","Downloads")
+            Options(tabs,tab) { tab = it }
             Row(Modifier.padding(horizontal = 14.dp),verticalAlignment = Alignment.CenterVertically) {
                 FilledTonalButton(add) { Icon(Icons.Rounded.Add,null); Text(" Add media") }
                 if (tab == "History") TextButton(lib::clearHistory) { Text("Clear history") }
             }
-            if (list.isEmpty()) Text("No items here yet",Modifier.padding(18.dp),color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (list.isEmpty()) {
+                if (music && tab in listOf("Songs","Albums","Artists","Playlists")) {
+                    TextButton({ change(Selection(music = true)) }) { Text("Browse Music to save " + tab.lowercase()) }
+                } else Text("No items here yet",Modifier.padding(18.dp),color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         items(list,key = { it.id }) { item ->
             SmallRow(item,extra = {
                 if (tab == "Files" || tab == "Downloads") IconButton({ removing = item }) {
                     Icon(Icons.Rounded.DeleteOutline,"Remove")
                 }
-            }) { lib.open(item,list) }
+            }) {
+                if (item.musicCollection) change(Selection(music = true,parent = item))
+                else lib.open(item,list)
+            }
         }
     }
     removing?.let { entry ->

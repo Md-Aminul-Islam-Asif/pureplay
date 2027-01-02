@@ -23,6 +23,8 @@ import com.pureplay.player.*
 import kotlinx.coroutines.*
 
 import android.app.PictureInPictureParams
+import android.content.pm.ActivityInfo
+import androidx.core.view.WindowInsetsControllerCompat
 import android.content.pm.PackageManager
 import android.util.Rational
 import androidx.compose.foundation.gestures.*
@@ -33,7 +35,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.Lifecycle
 
-import java.text.NumberFormat
 import androidx.media3.common.Player
 
 @Composable
@@ -67,7 +68,11 @@ fun StreamSurface(lib: Library, item: Entry, seek: Pair<Int,Int>? = null, pip: B
         item.id != lib.current?.id || lib.playback == Library.Playback.LOADING -> {
             Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) {
                 Cover(item,Modifier.fillMaxSize())
-                CircularProgressIndicator()
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator()
+                    if (lib.retrying > 0) Text("Retrying · ${lib.retrying}/2", color = Color.White,
+                        modifier = Modifier.background(Color.Black.copy(alpha = .7f)).padding(6.dp))
+                }
             }
         }
         lib.playback == Library.Playback.UNAVAILABLE -> {
@@ -88,7 +93,7 @@ fun StreamSurface(lib: Library, item: Entry, seek: Pair<Int,Int>? = null, pip: B
                 if (lib.expanded) lib.fullscreen = up
             } }, modifier = Modifier.fillMaxSize(), update = {
                 it.player = player
-                it.useController = !pip
+                it.display(lib.expanded,lib.fullscreen,pip,item.title)
             }, onRelease = { it.player = null })
         }
     }
@@ -145,14 +150,25 @@ private fun MusicControls(player: Player, item: Entry) {
 }
 
 @Composable
-fun Watch(lib: Library,host: MainActivity,pip: Boolean, back: () -> Unit) {
+fun Watch(lib: Library,host: MainActivity,pip: Boolean, back: () -> Unit, onChannel: (Entry) -> Unit) {
     val item = lib.current ?: return
     val p = lib.player
     val full = lib.fullscreen || pip
-    DisposableEffect(full) {
+    DisposableEffect(lib.fullscreen,pip,item.kind) {
         val bars = WindowCompat.getInsetsController(host.window,host.window.decorView)
-        if (full) bars.hide(WindowInsetsCompat.Type.systemBars())
-        onDispose { bars.show(WindowInsetsCompat.Type.systemBars()) }
+        val previousOrientation = host.requestedOrientation
+        val previousBehavior = bars.systemBarsBehavior
+        if (lib.fullscreen && !pip) {
+            host.requestedOrientation = if (item.kind == "short") ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars.hide(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            if (host.requestedOrientation != previousOrientation) host.requestedOrientation = previousOrientation
+            bars.systemBarsBehavior = previousBehavior
+            bars.show(WindowInsetsCompat.Type.systemBars())
+        }
     }
     DisposableEffect(item,lib.filters,lib.expanded,lib.playback,p) {
         if ((item.kind == "local" || (lib.playback == Library.Playback.STREAM && !lib.streamAudio)) && "pip" in lib.filters && host.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
@@ -167,16 +183,12 @@ fun Watch(lib: Library,host: MainActivity,pip: Boolean, back: () -> Unit) {
     if (item.kind == "audio") { NowPlaying(lib, item, back); return }
     var sheet by remember(item.id) { mutableStateOf("") }
     var seek by remember(item.id) { mutableStateOf<Pair<Int,Int>?>(null) }
-    var dislikes by remember(item.id) { mutableStateOf<Long?>(null) }
     var quality by remember { mutableStateOf("Auto") }
-    LaunchedEffect(item.id) {
-        if (item.youtube && "dislikes" in lib.filters) dislikes = runCatching { lib.catalog.dislikes(item.id) }.getOrNull()
-    }
     Column(Modifier.fillMaxSize().then(if (full) Modifier else Modifier.safeDrawingPadding())) {
         var delta by remember { mutableFloatStateOf(0f) }
         Box(Modifier.fillMaxWidth().then(if (full) Modifier.weight(1f) else Modifier.aspectRatio(16f/9).heightIn(min = 200.dp))
-            .background(Color.Black).pointerInput(full) {
-                detectVerticalDragGestures(onDragStart = { delta = 0f },onDragEnd = {
+            .background(Color.Black).pointerInput(full,lib.playback) {
+                if (lib.playback == Library.Playback.EMBED) detectVerticalDragGestures(onDragStart = { delta = 0f },onDragEnd = {
                     if (item.youtube && delta < -60) lib.fullscreen = true
                     if (item.youtube && delta > 60) back()
                 }) { _,d -> delta += d }
@@ -186,10 +198,18 @@ fun Watch(lib: Library,host: MainActivity,pip: Boolean, back: () -> Unit) {
                 AndroidView(factory = { GesturePlayerView(it) { up ->
                     if (up) lib.fullscreen = true else back()
                 }.apply { player = p } }, modifier = Modifier.fillMaxSize(),
-                    update = { it.useController = !pip }, onRelease = { it.player = null })
+                    update = { it.display(true,lib.fullscreen,pip,item.title) }, onRelease = { it.player = null })
+            }
+            if (full && !pip && (!lib.canMinimize || lib.streamAudio)) {
+                IconButton({ lib.fullscreen = false },Modifier.align(Alignment.TopStart).displayCutoutPadding()
+                    .background(Color.Black.copy(alpha = .5f),CircleShape)) {
+                    Icon(Icons.Rounded.KeyboardArrowDown,"Exit fullscreen",tint = Color.White)
+                }
             }
         }
-        if (!full) LazyColumn(Modifier.fillMaxSize()) {
+        if (item.youtube) key(item.id) {
+            WatchInfo(lib,host,item,back,onChannel,full) { seconds -> seek = seconds to ((seek?.second ?: 0) + 1) }
+        } else if (!full) LazyColumn(Modifier.fillMaxSize()) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(back) { Icon(if (!lib.canMinimize) Icons.Rounded.Close else Icons.Rounded.KeyboardArrowDown,"Back") }
@@ -198,22 +218,10 @@ fun Watch(lib: Library,host: MainActivity,pip: Boolean, back: () -> Unit) {
                     IconButton({ lib.fullscreen = true }) { Icon(Icons.Rounded.Fullscreen,"Fullscreen") }
                 }
                 Text(item.author,Modifier.padding(horizontal = 16.dp),fontWeight = FontWeight.SemiBold)
-                if (item.youtube && lib.playback == Library.Playback.EMBED) {
-                    Text("Embedded player · Background play unavailable",Modifier.padding(horizontal = 16.dp),
-                        style = MaterialTheme.typography.bodySmall,color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FilledTonalButton({ lib.favorite(item) },Modifier.padding(horizontal = 14.dp)) {
+                    Text(if (lib.saved.any { it.id == item.id }) "Saved" else "Save")
                 }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp),contentPadding = PaddingValues(horizontal = 14.dp)) {
-                    if (item.youtube) {
-                        item { OutlinedButton({ host.officialYouTube(videoUrl(item)) }) { Text("YouTube ↗") } }
-                    }
-                    item { FilledTonalButton({ lib.favorite(item) }) { Text(if (lib.saved.any { it.id == item.id }) "Saved" else "Save") } }
-                    if (item.youtube) {
-                        item { FilledTonalButton({ sheet = "Description" }) { Text("Description") } }
-                        item { FilledTonalButton({ sheet = "Comments" }) { Text("Comments") } }
-                    }
-                }
-                dislikes?.let { Text("Estimated dislikes · ${NumberFormat.getInstance().format(it)} · RYD",Modifier.padding(16.dp)) }
-                if (!item.youtube) Options(listOf("Auto","480p","720p","1080p","1440p","2160p"),quality) {
+                Options(listOf("Auto","480p","720p","1080p","1440p","2160p"),quality) {
                     quality = it
                     p?.limitHeight(it.removeSuffix("p").toIntOrNull() ?: 0)
                 }
@@ -222,7 +230,7 @@ fun Watch(lib: Library,host: MainActivity,pip: Boolean, back: () -> Unit) {
                     Heading("Chapters")
                     LazyRow(Modifier.padding(horizontal = 12.dp),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(chapters) { chapter ->
-                            OutlinedButton({ seek = chapter.seconds to ((seek?.second ?: 0) + 1) }) {
+                            OutlinedButton({ p?.seekTo(chapter.seconds * 1000L) }) {
                                 Text(clock(chapter.seconds.toLong()) + "  " + chapter.title)
                             }
                         }
@@ -234,24 +242,9 @@ fun Watch(lib: Library,host: MainActivity,pip: Boolean, back: () -> Unit) {
         }
     }
     if (sheet.isNotEmpty()) ModalBottomSheet({ sheet = "" }) {
-        var comments by remember { mutableStateOf<List<Comment>?>(null) }
-        var error by remember { mutableStateOf<String?>(null) }
-        LaunchedEffect(sheet) {
-            if (sheet == "Comments") try { comments = lib.catalog.comments(item.id) }
-            catch (e: Exception) { error = e.message ?: "Comments unavailable" }
-        }
         LazyColumn(contentPadding = PaddingValues(16.dp)) {
-            item { Text(sheet,fontSize = 22.sp,fontWeight = FontWeight.Bold,modifier = Modifier.padding(bottom = 16.dp)) }
-            if (sheet == "Description") item { Text(item.description.ifBlank { item.title }) }
-            else when {
-                error != null -> item { Text(error!!) }
-                comments == null -> item { CircularProgressIndicator() }
-                comments!!.isEmpty() -> item { Text("No comments yet") }
-                else -> items(comments!!) { comment ->
-                    Text(comment.author,fontWeight = FontWeight.SemiBold)
-                    Text(comment.body,Modifier.padding(bottom = 20.dp))
-                }
-            }
+            item { Heading(sheet) }
+            item { Text(item.description.ifBlank { item.title }) }
         }
     }
 }
